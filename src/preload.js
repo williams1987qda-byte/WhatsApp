@@ -1,0 +1,1 @@
+const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('waApp',{addAccount:(label)=>ipcRenderer.invoke('account:add',label),listAccounts:()=>ipcRenderer.invoke('account:list'),selectAccount:(id)=>ipcRenderer.invoke('account:select',id),translate:(text,from,to)=>ipcRenderer.invoke('translate',text,from,to)});

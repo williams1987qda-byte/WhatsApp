@@ -33,7 +33,7 @@ const bubbleTranslator = String.raw`
   const pending = new WeakSet();
   const cache = new Map();
   let scanning = false, requested = false;
-  const hasChinese = s => /[\\u4e00-\\u9fff]/.test(s);
+  const hasChinese = s => /[\u4e00-\u9fff]/.test(s);
   const language = s => hasChinese(s) ? 'zh-CN' : 'auto';
   const languages = [
     ['zh-CN','中文（简体）'],['zh-TW','中文（繁體）'],['en','英语'],['es','西班牙语'],
@@ -86,44 +86,12 @@ const bubbleTranslator = String.raw`
     }
   }
 
-  function mountComposerTranslator() {
-    if (document.getElementById('wa-composer-translator')) return;
-    const footer = document.querySelector('footer');
-    if (!footer || !footer.parentElement) return;
-    const panel = document.createElement('section');
-    panel.id = 'wa-composer-translator';
-    panel.innerHTML = '<div class="wa-trans-result" id="wa-trans-result">译文会显示在这里</div><div class="wa-trans-row"><textarea id="wa-trans-source" placeholder="请输入原文，回车翻译；Shift + Enter 换行"></textarea><select id="wa-target-language" title="选择目标语言"></select><button id="wa-trans-go">翻译</button></div><div class="wa-trans-help">外语消息自动译为中文；中文消息可译为所选语言。原文保持不变。</div>';
-    const style = document.createElement('style');
-    style.textContent = '#wa-composer-translator{position:fixed;z-index:999999;left:8px;right:8px;bottom:8px;background:#fff;border:1px solid #dbe4df;border-radius:9px;padding:8px;box-shadow:0 2px 12px #00000012;font:13px Arial,sans-serif}#wa-composer-translator .wa-trans-result{min-height:22px;color:#087e65;padding:2px 4px 6px;white-space:pre-wrap}#wa-composer-translator .wa-trans-row{display:flex;gap:8px;align-items:stretch}#wa-composer-translator textarea{flex:1;min-width:100px;min-height:60px;max-height:100px;resize:vertical;border:1px solid #d8e0dc;border-radius:7px;padding:8px;font:13px Arial,sans-serif}#wa-composer-translator select{max-width:145px;border:1px solid #d8e0dc;border-radius:7px;padding:5px;background:#fff}#wa-composer-translator button{border:0;border-radius:7px;background:#25d366;color:#073b2b;padding:0 14px;cursor:pointer;font-weight:600}#wa-composer-translator .wa-trans-help{font-size:11px;color:#718078;margin-top:5px}footer{margin-bottom:125px!important}';
-    document.head.appendChild(style);
-    footer.parentElement.appendChild(panel);
-    const input = panel.querySelector('#wa-trans-source');
-    const result = panel.querySelector('#wa-trans-result');
-    const select = panel.querySelector('#wa-target-language');
-    languages.forEach(([code,name]) => { const option=document.createElement('option'); option.value=code; option.textContent=name; if(code==='en') option.selected=true; select.appendChild(option); });
-    let translating = false;
-    async function translateInput() {
-      const text = input.value.trim();
-      if (!text || translating) return;
-      translating = true;
-      const isChinese = hasChinese(text);
-      const from = isChinese ? 'zh-CN' : 'auto';
-      const to = isChinese ? select.value : 'zh-CN';
-      result.textContent = '正在翻译…';
-      try { result.textContent = await window.waApp.translate(text, from, to); }
-      finally { translating = false; }
-    }
-    panel.querySelector('#wa-trans-go').addEventListener('click', translateInput);
-    input.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); translateInput(); }
-    });
-  }
   function start() {
-    scan(); mountComposerTranslator();
+    scan();
     const observer = new MutationObserver(() => {
       if (!window.__waScanScheduled) {
         window.__waScanScheduled = true;
-        setTimeout(() => { window.__waScanScheduled = false; scan(); mountComposerTranslator(); }, 350);
+        setTimeout(() => { window.__waScanScheduled = false; scan(); }, 350);
       }
     });
     observer.observe(document.body, { childList: true, subtree: true });

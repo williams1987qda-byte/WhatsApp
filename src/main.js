@@ -225,6 +225,26 @@ ipcMain.handle('translate', async (_, text, from, to) => {
       const data = await response.json();
       const result = (data?.[0] || []).map(part => part?.[0] || '').join('').trim();
       if (!result) throw new Error('Google Translate returned empty text');
+      // Never present unchanged source text as a successful translation.
+      if (result.toLocaleLowerCase() === value.toLocaleLowerCase() && source === 'auto' && target === 'zh-CN') {
+        const retryQ = new URLSearchParams({ client: 'gtx', sl: 'en', tl: target, dt: 't', q: value });
+        const retryResponse = await fetch('https://translate.googleapis.com/translate_a/single?' + retryQ.toString(), {
+          headers: { 'User-Agent': chromeUA, 'Accept': 'application/json,text/plain,*/*' },
+          signal: AbortSignal.timeout(15000)
+        });
+        if (retryResponse.ok) {
+          const retryData = await retryResponse.json();
+          const retryResult = (retryData?.[0] || []).map(part => part?.[0] || '').join('').trim();
+          if (retryResult && retryResult.toLocaleLowerCase() !== value.toLocaleLowerCase()) {
+            translationCache.set(key, retryResult);
+            return retryResult;
+          }
+        }
+        throw new Error('Detected source was not translated; refusing to show original as translation');
+      }
+      if (result.toLocaleLowerCase() === value.toLocaleLowerCase()) {
+        throw new Error('Translation result is identical to source');
+      }
       translationCache.set(key, result);
       if (translationCache.size > 500) translationCache.delete(translationCache.keys().next().value);
       return result;

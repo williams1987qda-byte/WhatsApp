@@ -7,7 +7,7 @@ const bubbleTranslator = String.raw`
   if (window.__waTranslatorInstalled) return;
   window.__waTranslatorInstalled = true;
   const seen = new WeakSet();
-  const lang = s => /[\\u4e00-\\u9fff]/.test(s) ? 'zh-CN' : 'en';
+  const lang = s => /[\u4e00-\u9fff]/.test(s) ? 'zh-CN' : 'en';
   async function scan() {
     const bubbles = document.querySelectorAll('[data-testid="msg-container"], .message-in, .message-out');
     for (const bubble of bubbles) {
@@ -61,9 +61,15 @@ ipcMain.handle('account:add',(_,label)=>{
 ipcMain.handle('account:list',()=>accounts.map(({id,label})=>({id,label})));
 ipcMain.handle('account:select',(_,id)=>{showAccount(id);return true;});
 ipcMain.handle('translate',async(_,text,from,to)=>{
-  const q=new URLSearchParams({q:text,langpair:(from||'en')+'|'+(to||'zh-CN')});
-  try{const r=await fetch('https://api.mymemory.translated.net/get?'+q);const j=await r.json();return j.responseData?.translatedText||'暂时无法翻译';}
-  catch(e){return '翻译服务暂时不可用';}
+  const source=from||'en', target=to||'zh-CN';
+  try {
+    const q=new URLSearchParams({client:'gtx',sl:source,tl:target,dt:'t',q:text});
+    const r=await fetch('https://translate.googleapis.com/translate_a/single?'+q.toString(),{headers:{'User-Agent':chromeUA}});
+    if(!r.ok) throw new Error('Translation request failed: '+r.status);
+    const data=await r.json();
+    const translated=(data?.[0]||[]).map(part=>part?.[0]||'').join('').trim();
+    return translated || '暂时无法翻译';
+  } catch(e) { return '翻译服务暂时不可用'; }
 });
 app.whenReady().then(createWindow);
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});

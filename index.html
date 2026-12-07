@@ -1,42 +1,39 @@
 <!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WhatsApp Translator | 下载中心</title>
-<meta name="description" content="WhatsApp Translator Windows 安装包下载中心">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WhatsApp Translator Web</title>
+<meta name="description" content="网页版多语言翻译工作台：消息翻译、双向翻译和多语言选择。">
 <style>
-:root{--green:#16a765;--dark:#13251d;--muted:#66756e;--bg:#f4f8f5}
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#f2faf5,#fff 55%,#edf7f0);font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--dark);min-height:100vh;display:grid;place-items:center;padding:28px}
-main{width:min(760px,100%);background:#fff;border:1px solid #e4eee7;border-radius:28px;box-shadow:0 24px 80px #183b2512;overflow:hidden}
-header{padding:34px 38px 24px;display:flex;align-items:center;gap:14px;border-bottom:1px solid #edf2ee}
-.logo{width:48px;height:48px;border-radius:15px;background:var(--green);display:grid;place-items:center;color:#fff;font-size:27px;font-weight:800}
-.brand{font-size:18px;font-weight:750}.sub{font-size:12px;color:var(--muted);margin-top:4px}
-.content{padding:42px 42px 36px}.pill{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;background:#eaf8ef;color:#137b49;border-radius:30px;font-size:13px;font-weight:700}
-.dot{width:8px;height:8px;border-radius:50%;background:#19a765}
-h1{font-size:clamp(32px,6vw,48px);letter-spacing:-1.8px;line-height:1.12;margin:22px 0 12px}
-p{color:var(--muted);line-height:1.75;margin:0}
-.download{display:flex;align-items:center;justify-content:center;gap:12px;margin:30px 0 12px;background:var(--green);color:white;text-decoration:none;padding:18px 22px;border-radius:14px;font-weight:750;font-size:17px;box-shadow:0 10px 22px #16a76530;transition:.15s}
-.download:hover{background:#108b54;transform:translateY(-1px)}
-.small{text-align:center;font-size:12px;color:#829087}
-.steps{margin-top:34px;background:#f7faf8;border:1px solid #e8f0ea;border-radius:18px;padding:22px}
-.steps h2{font-size:16px;margin:0 0 15px}.step{display:flex;gap:12px;margin:12px 0;color:#405149;font-size:14px;line-height:1.6}.num{flex:0 0 24px;height:24px;border-radius:50%;background:#e2f4e8;color:#13834c;display:grid;place-items:center;font-size:12px;font-weight:800}
-.note{margin-top:22px;padding:15px 17px;border-left:3px solid #e4ad44;background:#fffaf0;border-radius:8px;color:#715b31;font-size:13px;line-height:1.65}
-footer{padding:20px 42px;border-top:1px solid #edf2ee;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:#819087}a.textlink{color:#168b54;text-decoration:none}
-@media(max-width:560px){body{padding:12px}header{padding:24px}.content{padding:30px 22px}footer{padding:18px 22px}}
+:root{--green:#00a884;--dark:#075e54;--bg:#efeae2;--ink:#172b25;--muted:#667781;--line:#dfe5e2}
+*{box-sizing:border-box}body{margin:0;font:14px "Segoe UI","Microsoft YaHei",Arial,sans-serif;color:var(--ink);background:#f4f7f6;height:100vh;min-height:650px}
+.app{height:100vh;min-height:650px;display:grid;grid-template-columns:270px 1fr;background:#fff}
+.sidebar{border-right:1px solid var(--line);display:flex;flex-direction:column;background:#fff}.brand{background:var(--dark);color:#fff;padding:23px 20px}.brand b{font-size:20px}.brand small{display:block;margin-top:7px;opacity:.8}
+.sideinfo{padding:18px;color:#61736c;line-height:1.7;font-size:13px}.sidebadge{margin:0 16px;padding:12px;border-radius:10px;background:#e9f7f1;color:#087e65}
+.main{min-width:0;display:flex;flex-direction:column;background:#f7f9f8}.top{height:64px;flex-shrink:0;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 22px}.top strong{font-size:16px}.status{font-size:12px;color:#13845f}
+.chat{flex:1;min-height:150px;overflow:auto;padding:24px clamp(14px,5vw,70px);background-color:var(--bg);background-image:radial-gradient(#d9d2c8 0.7px,transparent .7px);background-size:18px 18px}
+.day{text-align:center;color:#68777c;font-size:12px;margin:0 auto 18px;background:#fff9;padding:7px 13px;border-radius:8px;width:max-content}
+.bubble{max-width:min(620px,88%);padding:10px 13px;margin:10px 0;border-radius:9px;background:#fff;box-shadow:0 1px 1px #00000012;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.bubble.out{margin-left:auto;background:#d9fdd3}.original{font-size:14px}.translation{border-top:1px solid #d9e6df;margin-top:7px;padding-top:6px;color:#087e65;font-size:13px}.time{text-align:right;color:#718078;font-size:11px;margin-top:3px}
+.compose{background:#fff;border-top:1px solid var(--line);padding:12px clamp(10px,3vw,28px) 16px}.native{display:flex;gap:10px;align-items:center;border:1px solid #e2e8e5;border-radius:28px;padding:10px 15px;color:#718078;margin-bottom:9px}.native input{border:0;outline:0;flex:1;font-size:14px;min-width:0}.translator{border:1px solid #dce5e1;border-radius:12px;padding:10px;background:#fff;box-shadow:0 2px 9px #00000008}.result{min-height:24px;color:#087e65;padding:2px 4px 8px;white-space:pre-wrap}.row{display:flex;gap:9px;align-items:stretch}.row textarea{flex:1;min-width:0;height:76px;resize:vertical;border:1px solid #d8e0dc;border-radius:8px;padding:10px;font:14px inherit;outline-color:var(--green)}select{width:170px;max-width:26%;border:1px solid #d8e0dc;border-radius:8px;background:white;padding:8px;color:#263b33}.btn{border:0;border-radius:8px;background:#16bd65;color:#063d2a;font-weight:700;padding:0 19px;cursor:pointer}.btn:disabled{opacity:.55;cursor:wait}.help{font-size:11px;color:#718078;margin-top:7px}.note{padding:10px 14px;color:#6b7772;font-size:12px;border-top:1px solid #eef1ef;background:#fafcfb}
+@media(max-width:700px){.app{grid-template-columns:1fr}.sidebar{display:none}.top{height:54px}.chat{padding:16px 12px}.row{flex-wrap:wrap}.row textarea{flex-basis:100%}.row select{max-width:none;flex:1;width:auto;height:42px}.row .btn{height:42px}}
 </style></head>
-<body><main>
-<header><div class="logo">W</div><div><div class="brand">WhatsApp Translator</div><div class="sub">WINDOWS DOWNLOAD CENTER · 下载中心</div></div></header>
-<section class="content">
-<span class="pill"><span class="dot"></span> 安装包已生成 · Build successful</span>
-<h1>下载桌面版<br>WhatsApp Translator</h1>
-<p>适用于 Windows 10 / Windows 11（64 位）的安装程序。点击下方按钮进入下载页面。</p>
-<a class="download" href="https://github.com/williams1987qda-byte/WhatsApp/actions/runs/47730524431" target="_blank" rel="noopener">⬇　下载 Windows 安装包</a>
-<div class="small">安装包约 87.2 MB · ZIP 压缩包内含 EXE 安装程序</div>
-<div class="steps"><h2>下载与安装 · 3 个步骤</h2>
-<div class="step"><span class="num">1</span><span>点击上方按钮，在 GitHub 页面找到 <b>Artifacts</b> 区域。</span></div>
-<div class="step"><span class="num">2</span><span>点击 <b>WhatsAppTranslator-Windows-Installer</b> 下载 ZIP，然后解压缩。</span></div>
-<div class="step"><span class="num">3</span><span>双击 <b>WhatsApp Translator Setup 1.0.0.exe</b>，按照安装提示完成安装。</span></div></div>
-<div class="note"><b>版本说明：</b>当前提供的是早期桌面原型安装包。多账号同时登录及 WhatsApp 聊天气泡内自动翻译尚未完成完整验证，请勿将其视为已具备全部目标功能的正式版。</div>
-</section>
-<footer><span>© WhatsApp Translator</span><a class="textlink" href="https://github.com/williams1987qda-byte/WhatsApp" target="_blank" rel="noopener">查看项目与更新 ↗</a><span>中文 / English</span></footer>
-</main></body></html>
+<body><div class="app">
+<aside class="sidebar"><div class="brand"><b>WhatsApp Translator</b><small>网页版 · 多语言翻译工作台</small></div><div class="sideinfo">独立网页翻译工具<br>不需要安装桌面软件。<br><br>可翻译聊天文本、保留原文，并在聊天气泡样式中展示译文。</div><div class="sidebadge">● 翻译工作台已就绪</div><div class="sideinfo">使用说明：将 WhatsApp 消息复制到下方翻译框，选择目标语言并翻译。此网页不会直接读取你的 WhatsApp 私聊或自动发送消息。</div></aside>
+<main class="main"><header class="top"><strong>消息翻译</strong><span class="status" id="status">在线翻译 · 多语言</span></header>
+<section class="chat" id="chat"><div class="day">翻译预览</div><div class="bubble"><div class="original">If he's not going to rent it, just tell him to leave.</div><div class="translation">如果他不打算租，就直接让他离开。</div><div class="time">示例</div></div><div class="bubble out"><div class="original">我会再找一些账号，别担心。</div><div class="translation">I'll find more accounts. Don't worry.</div><div class="time">示例</div></div></section>
+<section class="compose"><div class="native"><span>＋</span><span>☻</span><input id="fakeInput" placeholder="这里是 WhatsApp 原生输入框示意（网页翻译不会发送消息）" disabled><span>🎙</span></div>
+<div class="translator"><div class="result" id="result">译文会显示在这里</div><div class="row"><textarea id="source" placeholder="请输入或粘贴需要翻译的消息…"></textarea><select id="target" aria-label="目标语言"></select><button class="btn" id="translate">翻译</button></div><div class="help">原文保留，译文显示在上方。Enter 翻译，Shift + Enter 换行。</div></div></section>
+<div class="note">说明：这是独立网页版翻译工作台，不会连接或读取 WhatsApp 账号。翻译依赖在线翻译服务和网络连接。</div>
+</main></div>
+<script>
+const languages=[['zh-CN','中文（简体）'],['zh-TW','中文（繁體）'],['en','英语'],['es','西班牙语'],['fr','法语'],['de','德语'],['it','意大利语'],['pt','葡萄牙语'],['pt-BR','葡萄牙语（巴西）'],['ja','日语'],['ko','韩语'],['ru','俄语'],['ar','阿拉伯语'],['hi','印地语'],['th','泰语'],['vi','越南语'],['id','印尼语'],['ms','马来语'],['tl','菲律宾语'],['tr','土耳其语'],['nl','荷兰语'],['pl','波兰语'],['uk','乌克兰语'],['sv','瑞典语'],['da','丹麦语'],['no','挪威语'],['fi','芬兰语'],['el','希腊语'],['he','希伯来语'],['cs','捷克语'],['ro','罗马尼亚语'],['hu','匈牙利语'],['bn','孟加拉语'],['fa','波斯语']];
+const target=document.getElementById('target');languages.forEach(([c,n])=>{const o=document.createElement('option');o.value=c;o.textContent=n;if(c==='zh-CN')o.selected=true;target.append(o)});
+const source=document.getElementById('source'),result=document.getElementById('result'),button=document.getElementById('translate'),chat=document.getElementById('chat');
+function detect(text){if(/[\u3400-\u9fff]/.test(text))return'zh-CN';if(/[ぁ-ゟ゠-ヿ]/.test(text))return'ja';if(/[가-힣]/.test(text))return'ko';if(/[А-Яа-яЁё]/.test(text))return'ru';if(/[\u0600-\u06ff]/.test(text))return'ar';return'auto'}
+async function translateText(text,from,to){const providers=[
+async()=>{const q=new URLSearchParams({client:'gtx',sl:from,tl:to,dt:'t',q:text});const r=await fetch('https://translate.googleapis.com/translate_a/single?'+q);if(!r.ok)throw Error('Google '+r.status);const j=await r.json();return(j[0]||[]).map(x=>x[0]||'').join('')},
+async()=>{const pair=(from==='auto'?'en':from)+'|'+to;const q=new URLSearchParams({q:text,langpair:pair});const r=await fetch('https://api.mymemory.translated.net/get?'+q);if(!r.ok)throw Error('MyMemory '+r.status);const j=await r.json();if(Number(j.responseStatus)>=400)throw Error(j.responseDetails||'Translation error');return j.responseData?.translatedText||''}
+];let last;for(const p of providers){try{const v=(await p()).trim();if(v&&v.toLowerCase()!==text.toLowerCase())return v;throw Error('服务返回了原文而非译文')}catch(e){last=e}}throw last||Error('翻译服务暂时不可用')}
+function addBubble(original,translated,from){const b=document.createElement('div');b.className='bubble'+(from==='zh-CN'?' out':'');const o=document.createElement('div');o.className='original';o.textContent=original;const t=document.createElement('div');t.className='translation';t.textContent=translated;const tm=document.createElement('div');tm.className='time';tm.textContent='刚刚';b.append(o,t,tm);chat.append(b);chat.scrollTop=chat.scrollHeight}
+async function run(){const text=source.value.trim();if(!text)return;button.disabled=true;result.textContent='正在翻译…';document.getElementById('status').textContent='正在连接翻译服务…';const from=detect(text),to=target.value==='zh-CN'&&from==='zh-CN'?'en':target.value;try{const translated=await translateText(text,from,to);result.textContent=translated;addBubble(text,translated,from);document.getElementById('status').textContent='翻译完成'}catch(e){result.textContent='翻译失败：'+(e.message||'请检查网络后重试');document.getElementById('status').textContent='翻译服务暂不可用'}finally{button.disabled=false}}
+button.addEventListener('click',run);source.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();run()}})
+</script></body></html>

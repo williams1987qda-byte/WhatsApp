@@ -29,75 +29,97 @@ const bubbleTranslator = String.raw`
 (() => {
   if (window.__waTranslatorInstalled) return;
   window.__waTranslatorInstalled = true;
-  const translated = new WeakSet();
-  const pending = new WeakSet();
-  const cache = new Map();
-  let scanning = false, requested = false;
-  const hasChinese = s => /[\u4e00-\u9fff]/.test(s);
-  const language = s => hasChinese(s) ? 'zh-CN' : 'auto';
+  const translated = new WeakSet(), pending = new WeakSet(), cache = new Map();
+  let scanning = false, scanAgain = false;
+  const hasChinese = s => /[\\u3400-\\u9fff]/.test(s);
   const languages = [
-    ['zh-CN','中文（简体）'],['zh-TW','中文（繁體）'],['en','英语'],['es','西班牙语'],
-    ['fr','法语'],['de','德语'],['it','意大利语'],['pt','葡萄牙语'],['pt-BR','葡萄牙语（巴西）'],
-    ['ja','日语'],['ko','韩语'],['ru','俄语'],['ar','阿拉伯语'],['hi','印地语'],
-    ['th','泰语'],['vi','越南语'],['id','印尼语'],['ms','马来语'],['tl','菲律宾语'],
-    ['tr','土耳其语'],['nl','荷兰语'],['pl','波兰语'],['uk','乌克兰语'],['sv','瑞典语'],
-    ['da','丹麦语'],['no','挪威语'],['fi','芬兰语'],['el','希腊语'],['he','希伯来语'],
-    ['cs','捷克语'],['ro','罗马尼亚语'],['hu','匈牙利语'],['bn','孟加拉语'],['fa','波斯语']
+    ['en','英语'],['es','西班牙语'],['fr','法语'],['de','德语'],['it','意大利语'],
+    ['pt','葡萄牙语'],['pt-BR','葡萄牙语（巴西）'],['ja','日语'],['ko','韩语'],['ru','俄语'],
+    ['ar','阿拉伯语'],['hi','印地语'],['th','泰语'],['vi','越南语'],['id','印尼语'],['ms','马来语'],
+    ['tl','菲律宾语'],['tr','土耳其语'],['nl','荷兰语'],['pl','波兰语'],['uk','乌克兰语'],
+    ['sv','瑞典语'],['da','丹麦语'],['no','挪威语'],['fi','芬兰语'],['el','希腊语'],
+    ['he','希伯来语'],['cs','捷克语'],['ro','罗马尼亚语'],['hu','匈牙利语'],['bn','孟加拉语'],
+    ['fa','波斯语'],['zh-TW','中文（繁體）']
   ];
-  function selectedTarget() {
-    return document.getElementById('wa-target-language')?.value || 'en';
+  const targetLanguage = () => document.getElementById('wa-target-language')?.value || 'en';
+  async function translateText(text, from, to) {
+    const key = from+'|'+to+'|'+text;
+    if (cache.has(key)) return cache.get(key);
+    const result = await window.waApp.translate(text, from, to);
+    if (result && !result.startsWith('翻译失败') && result !== text) cache.set(key,result);
+    return result;
   }
   async function scan() {
-    if (scanning) { requested = true; return; }
-    scanning = true;
+    if (scanning) { scanAgain=true; return; }
+    scanning=true;
     try {
-      const bubbles = document.querySelectorAll('[data-testid="msg-container"], .message-in, .message-out');
+      const bubbles=document.querySelectorAll('[data-testid="msg-container"], .message-in, .message-out');
       for (const bubble of bubbles) {
-        if (translated.has(bubble) || pending.has(bubble)) continue;
-        const textNode = bubble.querySelector('[data-testid="selectable-text"], .selectable-text, span.selectable-text');
-        if (!textNode) continue;
-        const original = (textNode.innerText || textNode.textContent || '').trim();
-        if (!original || original.length < 2 || original.length > 1500) continue;
+        if (translated.has(bubble) || pending.has(bubble) || bubble.querySelector('[data-wa-translated="1"]')) continue;
+        const node=bubble.querySelector('[data-testid="selectable-text"], .selectable-text, span.selectable-text');
+        if (!node) continue;
+        const original=(node.innerText||node.textContent||'').trim();
+        if (!original || original.length<2 || original.length>1500) continue;
         pending.add(bubble);
-        const isChinese = hasChinese(original);
-        const from = isChinese ? 'zh-CN' : 'auto';
-        const to = isChinese ? selectedTarget() : 'zh-CN';
-        if (from === to) { translated.add(bubble); continue; }
+        const chinese=hasChinese(original);
+        const from=chinese?'zh-CN':'auto';
+        const to=chinese?targetLanguage():'zh-CN';
+        if (from===to) { translated.add(bubble); continue; }
         try {
-          const key = from + '|' + to + '|' + original;
-          let result = cache.get(key);
-          if (!result) {
-            result = await window.waApp.translate(original, from, to);
-            if (result && !result.includes('暂时不可用') && !result.includes('请稍后重试') && !result.includes('暂时无法')) cache.set(key, result);
-          }
-          if (result && result !== original && bubble.isConnected && !bubble.querySelector('[data-wa-translated="1"]')) {
-            const line = document.createElement('div');
-            line.textContent = result;
+          const result=await translateText(original,from,to);
+          if (result && result!==original && !result.startsWith('翻译失败') && bubble.isConnected) {
+            const line=document.createElement('div');
             line.setAttribute('data-wa-translated','1');
-            line.style.cssText = 'margin-top:5px;padding-top:4px;border-top:1px solid #8bb8a044;color:#087e65;font-size:12px;line-height:1.45;white-space:pre-wrap;user-select:text;';
-            textNode.parentElement.appendChild(line);
+            line.textContent=result;
+            line.style.cssText='margin-top:5px;padding-top:4px;border-top:1px solid #8bb8a044;color:#087e65;font-size:12px;line-height:1.45;white-space:pre-wrap;user-select:text;';
+            node.parentElement.appendChild(line);
             translated.add(bubble);
           }
-        } catch (e) { console.warn('Message translation failed', e); }
+        } catch(e) { console.warn('Auto-translation failed',e); }
+        finally { pending.delete(bubble); }
       }
     } finally {
-      scanning = false;
-      if (requested) { requested = false; setTimeout(scan, 250); }
+      scanning=false;
+      if(scanAgain){scanAgain=false;setTimeout(scan,250);}
     }
   }
-
-  function start() {
-    scan();
-    const observer = new MutationObserver(() => {
-      if (!window.__waScanScheduled) {
-        window.__waScanScheduled = true;
-        setTimeout(() => { window.__waScanScheduled = false; scan(); }, 350);
+  function mountComposer() {
+    if (document.getElementById('wa-composer-translator')) return;
+    const footer=document.querySelector('footer');
+    if(!footer || !footer.parentElement) return;
+    const panel=document.createElement('section');
+    panel.id='wa-composer-translator';
+    panel.innerHTML='<div id="wa-trans-result">译文会显示在这里</div><div class="wa-trans-row"><textarea id="wa-trans-source" placeholder="请输入原文，点击翻译；Shift + Enter 换行"></textarea><select id="wa-target-language" aria-label="目标语言"></select><button id="wa-trans-go">翻译</button></div><div class="wa-trans-help">原文在下方，译文在上方。收到的外语消息自动翻译成中文。</div>';
+    const style=document.createElement('style');
+    style.textContent='#wa-composer-translator{position:relative;z-index:50;margin:8px 10px 10px;padding:9px;background:#fff;border:1px solid #dce5e1;border-radius:9px;box-shadow:0 2px 8px #00000010;font:13px Arial,sans-serif}#wa-composer-translator #wa-trans-result{min-height:22px;color:#087e65;padding:2px 4px 7px;white-space:pre-wrap}#wa-composer-translator .wa-trans-row{display:flex;gap:8px;align-items:stretch}#wa-composer-translator textarea{flex:1;min-width:80px;height:68px;resize:vertical;border:1px solid #d8e0dc;border-radius:7px;padding:9px;font:13px Arial,sans-serif}#wa-composer-translator select{width:130px;max-width:25%;border:1px solid #d8e0dc;border-radius:7px;padding:5px;background:#fff}#wa-composer-translator button{border:0;border-radius:7px;background:#25d366;color:#073b2b;padding:0 15px;cursor:pointer;font-weight:600}#wa-composer-translator .wa-trans-help{font-size:11px;color:#718078;margin-top:6px}';
+    document.head.appendChild(style);
+    footer.insertAdjacentElement('afterend',panel);
+    const select=panel.querySelector('#wa-target-language');
+    languages.forEach(([code,name])=>{const o=document.createElement('option');o.value=code;o.textContent=name;if(code==='en')o.selected=true;select.appendChild(o);});
+    const input=panel.querySelector('#wa-trans-source'), result=panel.querySelector('#wa-trans-result');
+    let busy=false;
+    async function run(){
+      const value=input.value.trim();if(!value||busy)return;
+      busy=true;result.textContent='正在翻译…';
+      const from=hasChinese(value)?'zh-CN':'auto';
+      const to=from==='zh-CN'?select.value:'zh-CN';
+      try { result.textContent=await translateText(value,from,to); }
+      catch(e){result.textContent='翻译失败，请检查网络后重试。';}
+      finally{busy=false;}
+    }
+    panel.querySelector('#wa-trans-go').addEventListener('click',run);
+    input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();run();}});
+  }
+  function start(){
+    scan();mountComposer();
+    const observer=new MutationObserver(()=>{
+      if(!window.__waScanTimer){
+        window.__waScanTimer=setTimeout(()=>{window.__waScanTimer=null;scan();mountComposer();},450);
       }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body,{childList:true,subtree:true});
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
-  else start();
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();
 `;
 

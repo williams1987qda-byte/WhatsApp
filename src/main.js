@@ -20,7 +20,7 @@ const bubbleTranslator = String.raw`
       const from = lang(original), to = from === 'zh-CN' ? 'en' : 'zh-CN';
       try {
         const translated = await window.waApp.translate(original, from, to);
-        if (!translated || translated === original || translated.includes('暂时无法')) return;
+        if (!translated || translated === original || translated.includes('暂时无法')) continue;
         const line = document.createElement('div');
         line.textContent = translated;
         line.setAttribute('data-wa-translated','1');

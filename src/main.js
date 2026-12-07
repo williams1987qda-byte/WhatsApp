@@ -208,34 +208,47 @@ ipcMain.handle('translate', async (_, text, from, to) => {
   const value = String(text || '').trim();
   if (!value) return '';
   if (value.length > 4000) return '文本过长，请分段翻译';
-  const source = from || 'en', target = to || 'zh-CN';
+  const source = from || 'auto', target = to || 'zh-CN';
   const key = source + '|' + target + '|' + value;
   if (translationCache.has(key)) return translationCache.get(key);
   if (activeTranslations.has(key)) return activeTranslations.get(key);
   const task = (async () => {
-    let lastError;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
-      try {
-        const q = new URLSearchParams({ client: 'gtx', sl: source, tl: target, dt: 't', q: value });
-        const response = await fetch('https://translate.googleapis.com/translate_a/single?' + q.toString(), {
-          headers: { 'User-Agent': chromeUA }, signal: controller.signal
-        });
-        if (!response.ok) throw new Error('Translation HTTP ' + response.status);
-        const data = await response.json();
-        const result = (data?.[0] || []).map(part => part?.[0] || '').join('').trim();
-        if (!result) throw new Error('Empty translation');
-        translationCache.set(key, result);
-        if (translationCache.size > 500) translationCache.delete(translationCache.keys().next().value);
-        return result;
-      } catch (error) {
-        lastError = error;
-        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
-      } finally { clearTimeout(timeout); }
-    }
-    console.warn('Translation failed after retries:', lastError);
-    return '翻译服务暂时不可用，请稍后重试';
+    const errors = [];
+    // Provider 1: Google Translate public web endpoint.
+    try {
+      const q = new URLSearchParams({ client: 'gtx', sl: source, tl: target, dt: 't', q: value });
+      const response = await fetch('https://translate.googleapis.com/translate_a/single?' + q.toString(), {
+        headers: { 'User-Agent': chromeUA, 'Accept': 'application/json,text/plain,*/*' },
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!response.ok) throw new Error('Google Translate HTTP ' + response.status);
+      const data = await response.json();
+      const result = (data?.[0] || []).map(part => part?.[0] || '').join('').trim();
+      if (!result) throw new Error('Google Translate returned empty text');
+      translationCache.set(key, result);
+      if (translationCache.size > 500) translationCache.delete(translationCache.keys().next().value);
+      return result;
+    } catch (e) { errors.push(String(e?.message || e)); }
+
+    // Provider 2: MyMemory fallback, useful when Google is unavailable.
+    try {
+      const pair = (source === 'auto' ? 'en' : source) + '|' + target;
+      const q = new URLSearchParams({ q: value, langpair: pair });
+      const response = await fetch('https://api.mymemory.translated.net/get?' + q.toString(), {
+        headers: { 'User-Agent': 'WhatsAppTranslator/1.0', 'Accept': 'application/json' },
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!response.ok) throw new Error('MyMemory HTTP ' + response.status);
+      const data = await response.json();
+      const result = String(data?.responseData?.translatedText || '').trim();
+      if (!result || Number(data?.responseStatus) >= 400) throw new Error(data?.responseDetails || 'MyMemory returned empty text');
+      translationCache.set(key, result);
+      if (translationCache.size > 500) translationCache.delete(translationCache.keys().next().value);
+      return result;
+    } catch (e) { errors.push(String(e?.message || e)); }
+
+    console.warn('All translation providers failed:', errors);
+    return '翻译失败：网络无法连接翻译服务，请检查网络或稍后重试。';
   })();
   activeTranslations.set(key, task);
   try { return await task; }

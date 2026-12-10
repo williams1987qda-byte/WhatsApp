@@ -20,6 +20,23 @@ jobs:
       - name: Start from a clean Windows profile
         shell: pwsh
         run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -Namespace Smoke -Name Native -MemberDefinition @'
+          [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)]
+          public static extern System.IntPtr SetParent(System.IntPtr child, System.IntPtr parent);
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern System.IntPtr GetParent(System.IntPtr child);
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern int GetWindowLong(System.IntPtr child, int index);
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern int SetWindowLong(System.IntPtr child, int index, int style);
+          [System.Runtime.InteropServices.DllImport("user32.dll")]
+          public static extern bool SetWindowPos(System.IntPtr child, System.IntPtr order, int x, int y, int width, int height, int flags);
+          '@
+          $form = [Windows.Forms.Form]::new()
+          $form.Width = 1100
+          $form.Height = 850
+          $form.Show()
           $env:CHATTRANSLATOR_SIGNAL_PIPE = 'ctsignal-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
           $exe = Join-Path $PWD 'signal\ChatTranslatorSignal.exe'
           $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardError (Join-Path $PWD 'signal-stderr.txt') -RedirectStandardOutput (Join-Path $PWD 'signal-stdout.txt')
@@ -28,7 +45,21 @@ jobs:
               Start-Sleep -Seconds 1
               $p.Refresh()
               if ($p.HasExited) { throw "Signal exited before showing a window: $($p.ExitCode)" }
-              if ($p.MainWindowHandle -ne 0) { Write-Host "Signal window found after $($attempt + 1) seconds"; return }
+              [Windows.Forms.Application]::DoEvents()
+              if ($attempt -lt 12 -or $p.MainWindowHandle -eq 0) { continue }
+              $window = $p.MainWindowHandle
+              Write-Host "Signal window found: $($p.MainWindowTitle)"
+              $style = [Smoke.Native]::GetWindowLong($window, -16)
+              $null = [Smoke.Native]::SetWindowLong($window, -16, (($style -band 0x7f3bffff) -bor 0x40000000))
+              $null = [Smoke.Native]::SetParent($window, $form.Handle)
+              if ([Smoke.Native]::GetParent($window) -ne $form.Handle) {
+                throw "SetParent failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+              }
+              $null = [Smoke.Native]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1000, 730, 0x4034)
+              Start-Sleep -Seconds 4
+              if ($p.HasExited -or [Smoke.Native]::GetParent($window) -ne $form.Handle) { throw 'Signal did not remain docked' }
+              Write-Host 'Signal remained embedded in a WinForms window'
+              return
             }
             throw 'Signal did not create a visible main window within 50 seconds'
           } finally {

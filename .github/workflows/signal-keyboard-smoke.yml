@@ -93,6 +93,7 @@ jobs:
           internal static class FocusSmoke {
             [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+            [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
             [STAThread] private static int Main() {
               Application.EnableVisualStyles();
               var result = 1;
@@ -122,9 +123,14 @@ jobs:
                     mouse_event(2, 0, 0, 0, UIntPtr.Zero);
                     mouse_event(4, 0, 0, 0, UIntPtr.Zero);
                     typed = true;
-                    form.BeginInvoke((Action)(() => SendKeys.SendWait("Signal keyboard 123")));
+                    form.BeginInvoke((Action)(() => {
+                      foreach (var key in "SIGNAL KEYBOARD 123") {
+                        keybd_event((byte)key, 0, 0, UIntPtr.Zero);
+                        keybd_event((byte)key, 0, 2, UIntPtr.Zero);
+                      }
+                    }));
                   }
-                  if (File.Exists("focus-result.txt") && File.ReadAllText("focus-result.txt") == "Signal keyboard 123") {
+                  if (File.Exists("focus-result.txt") && File.ReadAllText("focus-result.txt") == "signal keyboard 123") {
                     Console.WriteLine("PASS: OS keyboard input reached the embedded Electron textarea");
                     result = 0;
                     form.Close();
@@ -148,5 +154,7 @@ jobs:
           $csc = Join-Path $install 'MSBuild\Current\Bin\Roslyn\csc.exe'
           & $csc /nologo /platform:x64 /target:exe /out:FocusSmoke.exe /win32manifest:smoke.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /codepage:65001 FocusSmoke.cs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\FocusSmoke.exe
-          exit $LASTEXITCODE
+          $test = Start-Process .\FocusSmoke.exe -PassThru -NoNewWindow -RedirectStandardOutput focus-probe.log -RedirectStandardError focus-error.log
+          if (!$test.WaitForExit(65000)) { Stop-Process -Id $test.Id -Force; Get-Content focus-probe.log,focus-error.log; throw 'Keyboard probe exceeded its deadline' }
+          Get-Content focus-probe.log,focus-error.log
+          exit $test.ExitCode

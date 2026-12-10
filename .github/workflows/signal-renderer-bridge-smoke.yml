@@ -16,7 +16,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
-      - run: npm install --no-save --no-audit --no-fund electron@45.4.1
       - name: Verify Signal React can reach both translation methods in the preload world
         shell: pwsh
         run: |
@@ -69,7 +68,10 @@ jobs:
             app.exit(0);
           }).catch(error => { console.error(error); app.exit(1); });
           '@ | Set-Content -Encoding UTF8 fixture-main.cjs
-          $exe = Join-Path $PWD 'node_modules\electron\dist\electron.exe'
+          Invoke-WebRequest 'https://github.com/electron/electron/releases/download/v45.4.1/electron-v45.4.1-win32-x64.zip' -OutFile electron-fixture.zip
+          Expand-Archive electron-fixture.zip electron-fixture
+          $exe = Join-Path $PWD 'electron-fixture\electron.exe'
+          if (!(Test-Path $exe)) { throw 'Electron executable missing after extraction' }
           $test = Start-Process $exe -ArgumentList 'fixture-main.cjs' -NoNewWindow -PassThru -RedirectStandardOutput result.txt -RedirectStandardError errors.txt
           if (!$test.WaitForExit(45000)) { Stop-Process -Id $test.Id -Force; Get-Content result.txt,errors.txt; throw 'Renderer test timed out' }
           Get-Content result.txt,errors.txt

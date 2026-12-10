@@ -27,6 +27,7 @@ namespace ChatTranslator
         private bool standalone;
         private int checkedPlacement;
         private IntPtr lastForeground;
+        private Form layoutForm;
         private bool positionedVisible;
         private Rectangle positionedBounds;
         private string activeExecutable;
@@ -71,6 +72,11 @@ namespace ChatTranslator
             };
             Disposed += (_, __) =>
             {
+                if (layoutForm != null)
+                {
+                    layoutForm.LocationChanged -= ParentBoundsChanged;
+                    layoutForm.SizeChanged -= ParentBoundsChanged;
+                }
                 rediscover.Dispose();
                 translationBridge?.Dispose();
                 inlineProcess?.Dispose();
@@ -87,6 +93,20 @@ namespace ChatTranslator
                 await Connect();
             };
             host.Resize += (_, __) => FitWindow();
+            ParentChanged += (_, __) =>
+            {
+                if (layoutForm != null)
+                {
+                    layoutForm.LocationChanged -= ParentBoundsChanged;
+                    layoutForm.SizeChanged -= ParentBoundsChanged;
+                }
+                layoutForm = FindForm();
+                if (layoutForm != null)
+                {
+                    layoutForm.LocationChanged += ParentBoundsChanged;
+                    layoutForm.SizeChanged += ParentBoundsChanged;
+                }
+            };
             host.VisibleChanged += (_, __) => FitWindow();
             host.HandleDestroyed += (_, __) => Detach();
             rediscover.Tick += (_, __) =>
@@ -322,6 +342,8 @@ namespace ChatTranslator
             return true;
         }
 
+        private void ParentBoundsChanged(object sender, EventArgs e) => FitWindow();
+
         private void FitWindow()
         {
             if (!IsWindow(signalWindow) || standalone) return;
@@ -339,7 +361,7 @@ namespace ChatTranslator
             var foregroundChanged = lastForeground != foreground;
             lastForeground = foreground;
             var visible = host.Visible && form.Visible && form.WindowState != FormWindowState.Minimized &&
-                inWorkspace && host.ClientSize.Width > 1 && host.ClientSize.Height > 1;
+                host.ClientSize.Width > 1 && host.ClientSize.Height > 1;
             if (!visible)
             {
                 if (positionedVisible)
@@ -350,12 +372,14 @@ namespace ChatTranslator
             var bounds = host.RectangleToScreen(host.ClientRectangle);
             if (!positionedVisible || positionedBounds != bounds || foregroundChanged || !IsWindowVisible(signalWindow))
             {
-                if (SetWindowPos(signalWindow, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x4070))
+                var flags = inWorkspace ? 0x4070u : 0x4074u;
+                if (SetWindowPos(signalWindow, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags))
                 {
                     positionedBounds = bounds;
                     positionedVisible = true;
                 }
             }
+            if (!inWorkspace) return;
             var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
             var hit = WindowFromPoint(center);
             if (hit == signalWindow || GetAncestor(hit, 2) == signalWindow)

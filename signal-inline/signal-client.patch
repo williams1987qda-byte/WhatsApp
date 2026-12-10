@@ -473,3 +473,14 @@ index 0000000..f3b569f
 +    </div>
 +  );
 +}
+diff --git a/ts/types/fs-xattr.d.ts b/ts/types/fs-xattr.d.ts
+new file mode 100644
+index 0000000..e0ddfd0
+--- /dev/null
++++ b/ts/types/fs-xattr.d.ts
+@@ -0,0 +1,5 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// The optional macOS module is absent on the Windows build runner.
++declare module 'fs-xattr' {
++  export function setAttribute(path: string, name: string, value: string): Promise<void>;
++}

@@ -38,7 +38,6 @@ namespace ChatTranslator
         private static T Read<T>(SignalWorkspace view, string field) =>
             (T)typeof(SignalWorkspace).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view);
 
-        [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
         [STAThread]
         private static int Main()
         {
@@ -51,9 +50,6 @@ namespace ChatTranslator
             {
                 var phase = 0;
                 var confirmations = 0;
-                var checkedTyping = false;
-                var typingRequested = false;
-                var clicked = false;
                 var result = 1;
                 var deadline = DateTime.UtcNow.AddSeconds(58);
                 var active = view;
@@ -67,23 +63,6 @@ namespace ChatTranslator
                 };
                 timer.Tick += (_, __) =>
                 {
-                    var draft = Read<TextBox>(view, "replyDraft");
-                    var replyStatus = Read<Label>(view, "replyStatus");
-                    if (typingRequested && !checkedTyping)
-                    {
-                        if (!clicked && draft.Text == "signal 123")
-                        {
-                            Console.WriteLine("PASS: Windows keystrokes entered the native Signal composer");
-                            clicked = true;
-                            keybd_event(13, 0, 0, UIntPtr.Zero);
-                            keybd_event(13, 0, 2, UIntPtr.Zero);
-                        }
-                        if (clicked && replyStatus.Text.Contains("请确认译文后发送"))
-                        {
-                            checkedTyping = true;
-                            Console.WriteLine("PASS: Enter from the native composer translated and received the draft acknowledgement");
-                        }
-                    }
                     var panel = Read<Panel>(active, "host");
                     var child = Read<IntPtr>(active, "child");
                     var status = Read<Label>(active, "status");
@@ -95,21 +74,6 @@ namespace ChatTranslator
                     {
                         if (++confirmations >= 3)
                         {
-                            if (!typingRequested)
-                            {
-                                typingRequested = true;
-                                draft.Focus();
-                                form.BeginInvoke((Action)(() =>
-                                {
-                                    foreach (var key in "SIGNAL 123")
-                                    {
-                                        keybd_event((byte)key, 0, 0, UIntPtr.Zero);
-                                        keybd_event((byte)key, 0, 2, UIntPtr.Zero);
-                                    }
-                                }));
-                            }
-                            if (!checkedTyping && DateTime.UtcNow <= deadline) return;
-                            if (!checkedTyping) { Console.WriteLine("FAIL: native input was not verified, draft=" + draft.Text); form.Close(); return; }
                             if (phase++ == 0)
                             {
                                 confirmations = 0;

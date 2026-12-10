@@ -78,7 +78,7 @@ namespace ChatTranslator
                             keybd_event(13, 0, 0, UIntPtr.Zero);
                             keybd_event(13, 0, 2, UIntPtr.Zero);
                         }
-                        if (clicked && replyStatus.Text.Contains("已填进"))
+                        if (clicked && replyStatus.Text.Contains("请确认译文后发送"))
                         {
                             checkedTyping = true;
                             Console.WriteLine("PASS: Enter from the native composer translated and received the draft acknowledgement");

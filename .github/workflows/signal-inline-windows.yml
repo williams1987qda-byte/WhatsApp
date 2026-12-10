@@ -1,0 +1,62 @@
+name: Build Signal inline translation for Windows
+on:
+  push:
+    branches: [signal-inline-windows]
+    paths: [signal-inline/signal-client.patch]
+permissions:
+  contents: read
+jobs:
+  signal:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RAYON_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Install pnpm
+        run: npm install --global pnpm@11.24.0
+      - name: Fetch and patch Signal Desktop
+        run: |
+          git clone --no-checkout --filter=blob:none https://github.com/signalapp/Signal-Desktop.git signal-src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C signal-src checkout --detach c1bd1e308ca5339577d55b7380f183ab3040bdcc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C signal-src apply --check ../signal-inline/signal-client.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C signal-src apply ../signal-inline/signal-client.patch
+      - name: Install native Windows dependencies
+        working-directory: signal-src
+        run: pnpm install --frozen-lockfile
+      - name: Generate build assets
+        working-directory: signal-src
+        run: pnpm run generate
+      - name: Check TypeScript
+        working-directory: signal-src
+        run: pnpm run check:types
+      - name: Package custom Signal client
+        working-directory: signal-src
+        env:
+          SIGNAL_ENV: production
+        run: pnpm run build:electron --win --x64 --dir --publish never --config.directories.output=../signal-build
+      - name: Verify executable and required native modules
+        shell: pwsh
+        run: |
+          $output = Resolve-Path signal-build/win-unpacked
+          if (!(Test-Path (Join-Path $output 'ChatTranslatorSignal.exe'))) { throw 'Custom executable is missing' }
+          $native = Get-ChildItem $output -Recurse -Filter '*.node'
+          foreach ($fragment in @('windows-ucv', 'libsignal-client', 'ringrtc', 'sqlcipher')) {
+            if (!($native | Where-Object { $_.FullName -like "*$fragment*" -and ([IO.File]::ReadAllBytes($_.FullName)[0..1] -join ' ') -eq '77 90' })) {
+              throw "Missing Windows native component: $fragment"
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signal-inline-windows-x64
+          path: signal-build/win-unpacked/
+          retention-days: 14
+          if-no-files-found: error

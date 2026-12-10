@@ -22,6 +22,11 @@ namespace ChatTranslator
         private IntPtr child;
         private bool opening;
 
+        private readonly TextBox replyDraft = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 4000 };
+        private readonly Label replyStatus = new Label { AutoSize = true };
+        private readonly Button fillReply = new Button { AutoSize = true, Text = "翻译并填入" };
+        private readonly ComboBox replyLanguage = new ComboBox { Width = 105, DropDownStyle = ComboBoxStyle.DropDownList };
+
         public SignalWorkspace(TranslationProviders providers, string profileId = null)
         {
             this.profileId = profileId;
@@ -34,6 +39,7 @@ namespace ChatTranslator
             toolbar.Controls.Add(connect);
             toolbar.Controls.Add(status);
             Controls.Add(host);
+            Controls.Add(BuildReplyBar(providers));
             Controls.Add(toolbar);
             connect.Enabled = File.Exists(Executable);
             status.Text = connect.Enabled ? "首次使用请扫描 Signal 连接二维码。" : "没有找到随安装包提供的 Signal 组件。";
@@ -50,6 +56,71 @@ namespace ChatTranslator
                 bridge.Dispose();
                 process?.Dispose();
             };
+        }
+
+        private Control BuildReplyBar(TranslationProviders providers)
+        {
+            var bar = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 115, ColumnCount = 1, Padding = new Padding(8) };
+            bar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            bar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            bar.Controls.Add(new Label { Text = "中文回复（在这里打字）", AutoSize = true });
+            bar.Controls.Add(replyDraft);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+            var languageNames = new[] { "英语", "葡萄牙语", "西班牙语", "法语", "德语", "日语", "韩语", "阿拉伯语" };
+            var languageCodes = new[] { "en", "pt", "es", "fr", "de", "ja", "ko", "ar" };
+            replyLanguage.Items.AddRange(languageNames);
+            replyLanguage.SelectedIndex = 0;
+            actions.Controls.Add(replyLanguage);
+            actions.Controls.Add(fillReply);
+            actions.Controls.Add(replyStatus);
+            bar.Controls.Add(actions);
+            fillReply.Click += async (_, __) =>
+            {
+                var text = replyDraft.Text.Trim();
+                var conversation = bridge.CurrentConversation;
+                if (text.Length == 0) { replyStatus.Text = "请先输入中文回复"; return; }
+                if (conversation == null) { replyStatus.Text = "请先在 Signal 打开一个聊天"; return; }
+                fillReply.Enabled = false;
+                replyStatus.Text = "正在翻译…";
+                try
+                {
+                    var translated = await providers.Translate(text, "zh", languageCodes[replyLanguage.SelectedIndex]);
+                    if (IsDisposed) return;
+                    if (replyDraft.Text.Trim() != text)
+                    {
+                        replyStatus.Text = "草稿已修改，请重新翻译";
+                        return;
+                    }
+                    var id = bridge.QueueDraft(conversation, translated);
+                    if (id != null)
+                    {
+                        for (var attempt = 0; attempt < 15 && !IsDisposed; attempt++)
+                        {
+                            await Task.Delay(450);
+                            if (bridge.WasApplied(id))
+                            {
+                                if (!IsDisposed && replyDraft.Text.Trim() == text) replyDraft.Clear();
+                                if (!IsDisposed) replyStatus.Text = "已填进 Signal 消息框，请确认后发送";
+                                return;
+                            }
+                        }
+                        bridge.CancelDraft(id);
+                    }
+                    if (!IsDisposed)
+                    {
+                        replyStatus.Text = "聊天已切换或已有草稿，译文保留在这里";
+                        if (replyDraft.Text.Trim() == text) replyDraft.Text = translated;
+                    }
+                }
+                catch (Exception error)
+                {
+                    if (!IsDisposed) replyStatus.Text = error is InvalidOperationException
+                        ? error.Message : "翻译失败，请检查设置中的翻译接口";
+                }
+                finally { if (!IsDisposed) fillReply.Enabled = true; }
+            };
+            return bar;
         }
 
         internal async Task OpenIfNeeded()

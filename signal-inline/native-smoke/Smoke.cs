@@ -17,6 +17,7 @@ namespace ChatTranslator
         internal bool Active;
         internal string CurrentConversation => Active ? "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" : null;
         private string applied;
+        internal bool HasDraft(string conversation) => false;
         internal string QueueDraft(string conversation, string text)
         {
             if (conversation != CurrentConversation || text != "Olá") return null;
@@ -74,12 +75,13 @@ namespace ChatTranslator
                         {
                             Console.WriteLine("PASS: Windows keystrokes entered the native Signal composer");
                             clicked = true;
-                            Read<Button>(view, "fillReply").PerformClick();
+                            keybd_event(13, 0, 0, UIntPtr.Zero);
+                            keybd_event(13, 0, 2, UIntPtr.Zero);
                         }
                         if (clicked && replyStatus.Text.Contains("已填进"))
                         {
                             checkedTyping = true;
-                            Console.WriteLine("PASS: native composer translated and received the draft acknowledgement");
+                            Console.WriteLine("PASS: Enter from the native composer translated and received the draft acknowledgement");
                         }
                     }
                     var panel = Read<Panel>(active, "host");

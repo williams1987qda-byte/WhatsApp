@@ -1,0 +1,152 @@
+name: Test typing in an embedded Signal renderer
+on:
+  push:
+    branches: [signal-inline-windows]
+    paths: [.github/workflows/signal-keyboard-smoke.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  keyboard:
+    runs-on: windows-2025
+    timeout-minutes: 13
+    steps:
+      - name: Wait for client build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch 48621342953 --repo ${{ github.repository }} --exit-status --interval 10
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48621342953'
+          name: signal-inline-windows-x64
+          path: SignalInline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - run: npm install --no-audit --no-fund electron@45.4.1
+      - name: Type into a textarea in a real embedded Chromium child
+        shell: pwsh
+        run: |
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <assemblyIdentity version="1.0.0.0" name="ChatTranslator" />
+            <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+              <security>
+                <requestedPrivileges>
+                  <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+                </requestedPrivileges>
+              </security>
+            </trustInfo>
+            <application xmlns="urn:schemas-microsoft-com:asm.v3">
+              <windowsSettings>
+                <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+                <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2,PerMonitor</dpiAwareness>
+              </windowsSettings>
+            </application>
+          </assembly>
+          '@ | Set-Content -Encoding UTF8 smoke.manifest
+          @'
+          const { app, BrowserWindow, ipcMain } = require('electron');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          app.setPath('userData', path.join(__dirname, 'isolated-keyboard-test'));
+          app.whenReady().then(async () => {
+            const native = require(process.env.FOCUS_TEST_ADDON);
+            const window = new BrowserWindow({ show: false, frame: false, skipTaskbar: true,
+              webPreferences: { preload: path.join(__dirname, 'focus-preload.cjs') } });
+            const status = native.dockDesktopWindow(window.getNativeWindowHandle(),
+              BigInt('0x' + process.env.CHATTRANSLATOR_HOST_HWND), Number(process.env.CHATTRANSLATOR_HOST_PID));
+            if (status) { fs.writeFileSync('focus-error.txt', String(status)); app.exit(74); return; }
+            const focusHostedContents = () => setImmediate(() => {
+              if (!window.isDestroyed() && window.isVisible() && !window.webContents.isDestroyed())
+                window.webContents.focus();
+            });
+            window.hookWindowMessage(0x0007, focusHostedContents);
+            window.hookWindowMessage(0x0021, focusHostedContents);
+            window.on('focus', focusHostedContents);
+            ipcMain.on('keyboard-probe', (event, value) => {
+              if (event.sender === window.webContents) fs.writeFileSync('focus-result.txt', value);
+            });
+            await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
+              '<textarea style="position:fixed;inset:15px;width:75vw;height:70vh" aria-label="Translation reply"></textarea>'));
+            window.show();
+            fs.writeFileSync('focus-ready.txt', 'ready');
+          });
+          '@ | Set-Content -Encoding UTF8 focus-main.cjs
+          @'
+          const { ipcRenderer } = require('electron');
+          window.addEventListener('DOMContentLoaded', () => {
+            document.querySelector('textarea').addEventListener('input', event => {
+              ipcRenderer.send('keyboard-probe', event.target.value);
+            });
+          });
+          '@ | Set-Content -Encoding UTF8 focus-preload.cjs
+          @'
+          using System;
+          using System.Diagnostics;
+          using System.Drawing;
+          using System.IO;
+          using System.Runtime.InteropServices;
+          using System.Windows.Forms;
+          internal static class FocusSmoke {
+            [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+            [STAThread] private static int Main() {
+              Application.EnableVisualStyles();
+              var result = 1;
+              var started = DateTime.UtcNow;
+              var typed = false;
+              Process browser = null;
+              using (var form = new Form { Width = 900, Height = 650, StartPosition = FormStartPosition.CenterScreen })
+              using (var panel = new Panel { Dock = DockStyle.Fill })
+              using (var timer = new Timer { Interval = 750 }) {
+                form.Controls.Add(panel);
+                form.Shown += (_, __) => {
+                  var start = new ProcessStartInfo(Path.GetFullPath(@"node_modules\electron\dist\electron.exe"), "focus-main.cjs")
+                    { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
+                  start.EnvironmentVariables["CHATTRANSLATOR_HOST_HWND"] = panel.Handle.ToInt64().ToString("X");
+                  using (var self = Process.GetCurrentProcess()) start.EnvironmentVariables["CHATTRANSLATOR_HOST_PID"] = self.Id.ToString();
+                  browser = Process.Start(start);
+                  timer.Start();
+                };
+                timer.Tick += (_, __) => {
+                  if (File.Exists("focus-error.txt")) {
+                    Console.WriteLine("Dock error: " + File.ReadAllText("focus-error.txt")); form.Close(); return;
+                  }
+                  if (!typed && File.Exists("focus-ready.txt")) {
+                    form.Activate();
+                    var point = panel.PointToScreen(new Point(160, 100));
+                    SetCursorPos(point.X, point.Y);
+                    mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+                    mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                    typed = true;
+                    form.BeginInvoke((Action)(() => SendKeys.SendWait("Signal keyboard 123")));
+                  }
+                  if (File.Exists("focus-result.txt") && File.ReadAllText("focus-result.txt") == "Signal keyboard 123") {
+                    Console.WriteLine("PASS: OS keyboard input reached the embedded Electron textarea");
+                    result = 0;
+                    form.Close();
+                  }
+                  if ((DateTime.UtcNow - started).TotalSeconds > 35) {
+                    Console.WriteLine("FAIL: no complete typed input; rendererReady=" + File.Exists("focus-ready.txt"));
+                    form.Close();
+                  }
+                };
+                Application.Run(form);
+              }
+              if (browser != null && !browser.HasExited) browser.Kill();
+              return result;
+            }
+          }
+          '@ | Set-Content -Encoding UTF8 FocusSmoke.cs
+          $env:FOCUS_TEST_ADDON = (Get-ChildItem SignalInline -Recurse -Filter windows-ucv.node | Select-Object -First 1).FullName
+          if (!$env:FOCUS_TEST_ADDON) { throw 'Missing Windows docking addon' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -property installationPath
+          $csc = Join-Path $install 'MSBuild\Current\Bin\Roslyn\csc.exe'
+          & $csc /nologo /platform:x64 /target:exe /out:FocusSmoke.exe /win32manifest:smoke.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /codepage:65001 FocusSmoke.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\FocusSmoke.exe
+          exit $LASTEXITCODE

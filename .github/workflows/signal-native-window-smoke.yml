@@ -1,0 +1,67 @@
+name: Test multiple Signal accounts in one native workspace
+on:
+  push:
+    branches: [signal-inline-windows]
+    paths: [.github/workflows/signal-native-window-smoke.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Wait for the native client build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch 48616742317 --repo ${{ github.repository }} --exit-status --interval 10
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48616742317'
+          name: signal-inline-windows-x64
+          path: signal-inline/native-smoke/SignalInline
+      - name: Verify actual Windows child, move, resize and account switch
+        shell: pwsh
+        working-directory: signal-inline/native-smoke
+        run: |
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <assemblyIdentity version="1.0.0.0" name="ChatTranslator" />
+            <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+              <security>
+                <requestedPrivileges>
+                  <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+                </requestedPrivileges>
+              </security>
+            </trustInfo>
+            <application xmlns="urn:schemas-microsoft-com:asm.v3">
+              <windowsSettings>
+                <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+                <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2,PerMonitor</dpiAwareness>
+              </windowsSettings>
+            </application>
+          </assembly>
+          '@ | Set-Content -Encoding UTF8 smoke.manifest
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -property installationPath
+          $csc = Join-Path $install 'MSBuild\Current\Bin\Roslyn\csc.exe'
+          & $csc /nologo /platform:x64 /target:exe /out:Smoke.exe /win32manifest:smoke.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /codepage:65001 SignalWorkspace.cs Smoke.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\Smoke.exe
+          $result = $LASTEXITCODE
+          if ($result -ne 0) {
+            foreach ($profile in @('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')) {
+              $logs = Join-Path $env:APPDATA "ChatTranslator-Signal-$profile\logs"
+              if (Test-Path $logs) {
+                Get-ChildItem $logs -File | ForEach-Object {
+                  Select-String -Path $_.FullName -Pattern 'workspace attach failed|error during window startup|Unhandled' | Select-Object -Last 8
+                }
+              }
+            }
+          }
+          exit $result

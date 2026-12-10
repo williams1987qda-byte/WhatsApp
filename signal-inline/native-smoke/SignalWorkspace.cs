@@ -22,7 +22,26 @@ namespace ChatTranslator
         private IntPtr child;
         private bool opening;
 
-        private readonly TextBox replyDraft = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 4000 };
+        private readonly ChineseDraftBox replyDraft = new ChineseDraftBox
+        {
+            Dock = DockStyle.Fill, Multiline = true, MaxLength = 4000, ScrollBars = ScrollBars.Vertical,
+            AcceptsReturn = true, ImeMode = ImeMode.On, AccessibleName = "Signal 中文回复"
+        };
+        private readonly TextBox translatedPreview = new TextBox
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, AccessibleName = "Signal 回复译文"
+        };
+
+        private sealed class ChineseDraftBox : TextBox
+        {
+            internal bool Composing { get; private set; }
+            protected override void WndProc(ref Message message)
+            {
+                if (message.Msg == 0x010D) Composing = true;
+                base.WndProc(ref message);
+                if (message.Msg == 0x010E || message.Msg == 0x0008) Composing = false;
+            }
+        }
         private readonly Label replyStatus = new Label { AutoSize = true };
         private readonly Button fillReply = new Button { AutoSize = true, Text = "翻译并填入" };
         private readonly ComboBox replyLanguage = new ComboBox { Width = 105, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -60,12 +79,14 @@ namespace ChatTranslator
 
         private Control BuildReplyBar(TranslationProviders providers)
         {
-            var bar = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 115, ColumnCount = 1, Padding = new Padding(8) };
+            var bar = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 142, ColumnCount = 1, RowCount = 4, Padding = new Padding(8), BackColor = Color.FromArgb(245, 250, 249) };
             bar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             bar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            bar.Controls.Add(new Label { Text = "中文回复（在这里打字）", AutoSize = true });
-            bar.Controls.Add(replyDraft);
+            bar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            bar.Controls.Add(new Label { Text = "中文回复　Enter 翻译并填入 · Shift+Enter 换行", AutoSize = true }, 0, 0);
+            bar.Controls.Add(replyDraft, 0, 1);
+            bar.Controls.Add(translatedPreview, 0, 2);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
             var languageNames = new[] { "英语", "葡萄牙语", "西班牙语", "法语", "德语", "日语", "韩语", "阿拉伯语" };
             var languageCodes = new[] { "en", "pt", "es", "fr", "de", "ja", "ko", "ar" };
@@ -74,22 +95,36 @@ namespace ChatTranslator
             actions.Controls.Add(replyLanguage);
             actions.Controls.Add(fillReply);
             actions.Controls.Add(replyStatus);
-            bar.Controls.Add(actions);
+            bar.Controls.Add(actions, 0, 3);
+            replyDraft.KeyDown += (_, key) =>
+            {
+                if (key.KeyCode != Keys.Enter || key.Shift || key.Control || key.Alt || replyDraft.Composing) return;
+                key.SuppressKeyPress = true;
+                if (fillReply.Enabled) fillReply.PerformClick();
+            };
             fillReply.Click += async (_, __) =>
             {
                 var text = replyDraft.Text.Trim();
                 var conversation = bridge.CurrentConversation;
                 if (text.Length == 0) { replyStatus.Text = "请先输入中文回复"; return; }
                 if (conversation == null) { replyStatus.Text = "请先在 Signal 打开一个聊天"; return; }
+                var target = languageCodes[replyLanguage.SelectedIndex];
                 fillReply.Enabled = false;
+                translatedPreview.Clear();
                 replyStatus.Text = "正在翻译…";
                 try
                 {
-                    var translated = await providers.Translate(text, "zh", languageCodes[replyLanguage.SelectedIndex]);
+                    var translated = await providers.Translate(text, "zh", target);
                     if (IsDisposed) return;
                     if (replyDraft.Text.Trim() != text)
                     {
                         replyStatus.Text = "草稿已修改，请重新翻译";
+                        return;
+                    }
+                    translatedPreview.Text = translated;
+                    if (bridge.HasDraft(conversation))
+                    {
+                        replyStatus.Text = "Signal 消息框已有草稿，译文已保留在上方";
                         return;
                     }
                     var id = bridge.QueueDraft(conversation, translated);
@@ -109,8 +144,7 @@ namespace ChatTranslator
                     }
                     if (!IsDisposed)
                     {
-                        replyStatus.Text = "聊天已切换或已有草稿，译文保留在这里";
-                        if (replyDraft.Text.Trim() == text) replyDraft.Text = translated;
+                        replyStatus.Text = "未填入原消息框，译文已保留在上方";
                     }
                 }
                 catch (Exception error)

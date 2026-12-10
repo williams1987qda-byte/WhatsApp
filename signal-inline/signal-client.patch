@@ -293,8 +293,20 @@ index d1eae25..20b18e6 100644
 +export function dockDesktopWindow(child: Buffer, parent: bigint, parentPid: number): number {
 +  return binding?.dockDesktopWindow(child, parent, parentPid) ?? 120;
 +}
+diff --git a/ts/components/CompositionArea.dom.tsx b/ts/components/CompositionArea.dom.tsx
+index eced054..489809d 100644
+--- a/ts/components/CompositionArea.dom.tsx
++++ b/ts/components/CompositionArea.dom.tsx
+@@ -1228,6 +1228,7 @@ export const CompositionArea = memo(function CompositionArea({
+         'url' in attachmentToEdit &&
+         attachmentToEdit.url && (
+           <MediaEditor
++            captionTranslationConversationId={conversationId}
+             draftBodyRanges={draftBodyRanges}
+             draftText={draftText}
+             getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..69194ef 100644
+index a7a8921..b2bbc1e 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -309,7 +321,23 @@ index a7a8921..69194ef 100644
  import {
    useState,
    useRef,
-@@ -1031,6 +1036,71 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -144,6 +149,7 @@ export type InputApi = {
+ export type Props = Readonly<{
+   children?: ReactNode;
+   conversationId: string | null;
++  captionTranslationConversationId?: string;
+   i18n: LocalizerType;
+   disabled?: boolean;
+   draftEditMessage: DraftEditMessageType | null;
+@@ -196,6 +202,7 @@ export function CompositionInput(props: Props): ReactElement {
+   const {
+     children,
+     conversationId,
++    captionTranslationConversationId,
+     disabled,
+     draftBodyRanges,
+     draftEditMessage,
+@@ -1031,6 +1038,78 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -318,7 +346,9 @@ index a7a8921..69194ef 100644
 +  useEffect(() => {
 +    latestConversation.current = conversationId;
 +  }, [conversationId]);
-+  const languagePreference = conversationId ? `chat-translator:reply:${conversationId}` : '';
++  const languageConversation = captionTranslationConversationId ?? conversationId;
++  const languagePreference = languageConversation ? `chat-translator:reply:${languageConversation}` : '';
++  const translatesCaption = Boolean(captionTranslationConversationId);
 +  const defaultLanguage = languagePreference ? localStorage.getItem(languagePreference) : null;
 +  const [translationLanguage, setTranslationLanguage] = useState(defaultLanguage ?? 'en');
 +  const [translationStatus, setTranslationStatus] = useState('');
@@ -337,13 +367,18 @@ index a7a8921..69194ef 100644
 +  const translateReply = async () => {
 +    if (pendingReply.current) return;
 +    const translate = inlineTranslator();
-+    const text = translationDraft.trim();
++    const captionParts = translatesCaption ? getTextAndRanges() : undefined;
++    const text = (captionParts?.text ?? translationDraft).trim();
 +    if (!translate) {
 +      setTranslationStatus('翻译连接尚未就绪，请从翻译器打开 Signal');
 +      return;
 +    }
 +    if (!text || text.length > 4000) {
-+      setTranslationStatus('请输入 4000 字以内的中文回复');
++      setTranslationStatus(translatesCaption ? '请输入 4000 字以内的图片配文' : '请输入 4000 字以内的中文回复');
++      return;
++    }
++    if (captionParts?.bodyRanges.length) {
++      setTranslationStatus('请先移除配文中的特殊格式再翻译');
 +      return;
 +    }
 +    const original = quillRef.current;
@@ -353,7 +388,7 @@ index a7a8921..69194ef 100644
 +    pendingReply.current = request;
 +    setTranslationStatus('翻译中…');
 +    try {
-+      const translated = await translate(text, 'zh', translationLanguage);
++      const translated = await translate(text, translatesCaption ? 'auto' : 'zh', translationLanguage);
 +      if (pendingReply.current !== request) return;
 +      if (
 +        latestConversation.current === conversationId &&
@@ -367,7 +402,7 @@ index a7a8921..69194ef 100644
 +        setContents(translated, undefined, true);
 +        setTranslationDraft('');
 +        focus();
-+        setTranslationStatus('译文已填入消息框');
++        setTranslationStatus(translatesCaption ? '已填回配文，请确认后保存' : '译文已填入消息框');
 +      } else {
 +        setTranslationStatus('消息框内容已变化，中文草稿仍保留');
 +      }
@@ -381,15 +416,16 @@ index a7a8921..69194ef 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1179,69 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1188,71 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
-+      {isInputEnabled && !draftEditMessage && (
++      {isInputEnabled && !draftEditMessage && (conversationId || translatesCaption) && (
 +        <div
 +          style={{ borderTop: '1px solid var(--color-gray-25, #ddd)', padding: '6px 8px' }}
 +          onMouseDown={event => event.stopPropagation()}
 +        >
++          {!translatesCaption && (
 +          <textarea
 +            aria-label="中文翻译回复"
 +            placeholder="输入中文，Enter 翻译并填入消息框"
@@ -412,15 +448,16 @@ index a7a8921..69194ef 100644
 +              background: 'transparent', color: 'inherit', font: 'inherit',
 +            }}
 +          />
++          )}
 +          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-+          <label title="开启后，当前聊天中可见的文字会发送到你配置的翻译服务">
++          {!translatesCaption && <label title="开启后，当前聊天中可见的文字会发送到你配置的翻译服务">
 +            <input
 +              type="checkbox"
 +              checked={translateAutomatically}
 +              onChange={event => setInlineAutoTranslation(event.target.checked)}
 +            />
 +            自动译成中文
-+          </label>
++          </label>}
 +          <select
 +            aria-label="回复语言"
 +            value={translationLanguage}
@@ -442,7 +479,7 @@ index a7a8921..69194ef 100644
 +            disabled={translationStatus === '翻译中…'}
 +            onClick={() => void translateReply()}
 +          >
-+            翻译回复
++            {translatesCaption ? '翻译配文' : '翻译回复'}
 +          </button>
 +          <span role="status">{translationStatus}</span>
 +          </div>
@@ -451,6 +488,34 @@ index a7a8921..69194ef 100644
        {showViewOnceButton && (
          <div className="module-composition-input__view-once-button">
            <AxoTooltip.Root
+diff --git a/ts/components/MediaEditor.dom.tsx b/ts/components/MediaEditor.dom.tsx
+index 0fd0e31..79d4a22 100644
+--- a/ts/components/MediaEditor.dom.tsx
++++ b/ts/components/MediaEditor.dom.tsx
+@@ -86,6 +86,7 @@ export type MediaEditorResultType = Readonly<{
+ 
+ export type PropsType = {
+   isCreatingStory: boolean;
++  captionTranslationConversationId?: string;
+   doneButtonLabel?: string;
+   i18n: LocalizerType;
+   imageSrc: string;
+@@ -160,6 +161,7 @@ type PendingCropType = {
+ 
+ export function MediaEditor({
+   doneButtonLabel,
++  captionTranslationConversationId,
+   i18n,
+   imageSrc,
+   isCreatingStory,
+@@ -1545,6 +1547,7 @@ export function MediaEditor({
+                 )}
+                 <div className="MediaEditor__tools--input">
+                   <CompositionInput
++                    captionTranslationConversationId={captionTranslationConversationId}
+                     draftText={caption}
+                     draftBodyRanges={hydratedBodyRanges ?? null}
+                     getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/conversation/Message.dom.tsx b/ts/components/conversation/Message.dom.tsx
 index 7c0f5da..2aca3a2 100644
 --- a/ts/components/conversation/Message.dom.tsx

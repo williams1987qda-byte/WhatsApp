@@ -1,16 +1,17 @@
 diff --git a/app/main.main.ts b/app/main.main.ts
-index e8cfc1d..4424f9b 100644
+index e8cfc1d..3a4cf47 100644
 --- a/app/main.main.ts
 +++ b/app/main.main.ts
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  // Copyright 2017 Signal Messenger, LLC
  // SPDX-License-Identifier: AGPL-3.0-only
  
++import { dockDesktopWindow } from '@signalapp/windows-ucv';
 +import { translateInline } from './inlineTranslation.main.ts';
  import { join, normalize, extname, dirname, basename } from 'node:path';
  import { pathToFileURL } from 'node:url';
  import * as os from 'node:os';
-@@ -169,6 +170,15 @@ if (OS.isMacOS()) {
+@@ -169,6 +171,15 @@ if (OS.isMacOS()) {
  // Keep a global reference of the window object, if you don't, the window will
  //   be closed automatically when the JavaScript object is garbage collected.
  let mainWindow: BrowserWindow | undefined;
@@ -26,6 +27,43 @@ index e8cfc1d..4424f9b 100644
  let mainWindowCreated = false;
  let loadingWindow: BrowserWindow | undefined;
  
+@@ -782,7 +793,27 @@ async function createWindow() {
+   log.info('Initializing BrowserWindow config:', windowOptions);
+ 
+   // Create the browser window.
++  const workspaceHandle = process.env.CHATTRANSLATOR_HOST_HWND;
++  const workspacePid = Number(process.env.CHATTRANSLATOR_HOST_PID);
++  const isHosted = OS.isWindows() && workspaceHandle &&
++    /^[a-fA-F0-9]{1,16}$/.test(workspaceHandle) && Number.isInteger(workspacePid) &&
++    workspacePid > 0 && workspacePid <= 0xffffffff;
++  if (isHosted) {
++    windowOptions.frame = false;
++    windowOptions.skipTaskbar = true;
++    windowOptions.minWidth = 0;
++    windowOptions.minHeight = 0;
++  }
+   mainWindow = new BrowserWindow(windowOptions);
++  if (isHosted) {
++    mainWindow.removeMenu();
++    const result = dockDesktopWindow(mainWindow.getNativeWindowHandle(), BigInt('0x' + workspaceHandle), workspacePid);
++    if (result !== 0) {
++      log.error(`Translator workspace attach failed: ${result}`);
++      app.exit(74);
++      return;
++    }
++  }
+ 
+   mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
+     log.error(Errors.toLogFormat(error));
+@@ -2473,7 +2504,7 @@ app.on('ready', async () => {
+         if (!loadingWindow) {
+           return;
+         }
+-        loadingWindow.show();
++        if (!process.env.CHATTRANSLATOR_HOST_HWND) loadingWindow.show();
+         // Wait for sql initialization to complete, but ignore errors
+         await sqlInitPromise;
+         loadingWindow.destroy();
 diff --git a/app/user_config.main.ts b/app/user_config.main.ts
 index 133768a..bcf328d 100644
 --- a/app/user_config.main.ts
@@ -138,6 +176,108 @@ index 977ef63..c664f2d 100644
      },
      "nsis": {
        "deleteAppDataOnUninstall": true,
+diff --git a/packages/windows-ucv/addon.cpp b/packages/windows-ucv/addon.cpp
+index 54f6f49..00f0ff4 100644
+--- a/packages/windows-ucv/addon.cpp
++++ b/packages/windows-ucv/addon.cpp
+@@ -1,4 +1,5 @@
+ #include <assert.h>
++#include <cstring>
+ #include <windows.h>
+ #include <winrt/windows.foundation.metadata.h>
+ #include <winrt/windows.security.credentials.ui.h>
+@@ -137,11 +138,58 @@ void RequestVerification(const Napi::CallbackInfo& info) {
+   });
+ }
+ 
++Napi::Value DockDesktopWindow(const Napi::CallbackInfo& info) {
++  auto env = info.Env();
++  if (info.Length() != 3 || !info[0].IsBuffer() || !info[1].IsBigInt() ||
++      !info[2].IsNumber()) {
++    throw Napi::TypeError::New(env, "Invalid workspace window arguments");
++  }
++  const auto bytes = info[0].As<Napi::Buffer<unsigned char>>();
++  HWND child = nullptr;
++  if (bytes.Length() != sizeof(child)) {
++    throw Napi::TypeError::New(env, "Invalid client window handle");
++  }
++  std::memcpy(&child, bytes.Data(), sizeof(child));
++  bool lossless = false;
++  const auto parentValue = info[1].As<Napi::BigInt>().Uint64Value(&lossless);
++  auto parent = reinterpret_cast<HWND>(static_cast<uintptr_t>(parentValue));
++  DWORD parentPid = 0;
++  DWORD childPid = 0;
++  GetWindowThreadProcessId(parent, &parentPid);
++  GetWindowThreadProcessId(child, &childPid);
++  if (!lossless || parentPid == 0 ||
++      parentPid != info[2].As<Napi::Number>().Uint32Value() ||
++      childPid != GetCurrentProcessId()) {
++    return Napi::Number::New(env, ERROR_INVALID_WINDOW_HANDLE);
++  }
++
++  const auto style = GetWindowLongPtrW(child, GWL_STYLE);
++  SetWindowLongPtrW(child, GWL_STYLE,
++    (style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
++               WS_MAXIMIZEBOX | WS_SYSMENU)) | WS_CHILD);
++  const auto savedDpi = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(parent));
++  SetLastError(ERROR_SUCCESS);
++  SetParent(child, parent);
++  const auto error = GetLastError();
++  if (savedDpi) SetThreadDpiAwarenessContext(savedDpi);
++  if (GetParent(child) != parent) {
++    SetWindowLongPtrW(child, GWL_STYLE, style);
++    return Napi::Number::New(env, error ? error : ERROR_INVALID_WINDOW_HANDLE);
++  }
++  RECT bounds{};
++  GetClientRect(parent, &bounds);
++  SetWindowPos(child, nullptr, 0, 0, bounds.right, bounds.bottom,
++               SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED);
++  return Napi::Number::New(env, ERROR_SUCCESS);
++}
++
+ Napi::Object Init(Napi::Env env, Napi::Object exports) {
+   exports.Set(Napi::String::New(env, "checkAvailability"),
+               Napi::Function::New(env, CheckAvailability));
+   exports.Set(Napi::String::New(env, "requestVerification"),
+               Napi::Function::New(env, RequestVerification));
++  exports.Set(Napi::String::New(env, "dockDesktopWindow"),
++              Napi::Function::New(env, DockDesktopWindow));
+   return exports;
+ }
+ 
+diff --git a/packages/windows-ucv/binding.gyp b/packages/windows-ucv/binding.gyp
+index 141b1d5..3432b27 100644
+--- a/packages/windows-ucv/binding.gyp
++++ b/packages/windows-ucv/binding.gyp
+@@ -11,6 +11,7 @@
+         ],
+         "libraries": [
+           "credui.lib",
++          "user32.lib",
+           "runtimeobject.lib"
+         ],
+         "msvs_settings": {
+diff --git a/packages/windows-ucv/index.ts b/packages/windows-ucv/index.ts
+index d1eae25..20b18e6 100644
+--- a/packages/windows-ucv/index.ts
++++ b/packages/windows-ucv/index.ts
+@@ -24,6 +24,7 @@ export type Verification =
+ type AsyncError = 'canceled' | 'error' | Error;
+ 
+ type BindingType = Readonly<{
++  dockDesktopWindow(child: Buffer, parent: bigint, parentPid: number): number;
+   checkAvailability(
+     callback: (result: Availability | AsyncError) => void,
+   ): void;
+@@ -91,3 +92,8 @@ export async function requestVerification(
+     });
+   });
+ }
++
++
++export function dockDesktopWindow(child: Buffer, parent: bigint, parentPid: number): number {
++  return binding?.dockDesktopWindow(child, parent, parentPid) ?? 120;
++}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
 index a7a8921..1287b21 100644
 --- a/ts/components/CompositionInput.dom.tsx

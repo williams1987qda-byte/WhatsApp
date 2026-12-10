@@ -17,11 +17,11 @@ jobs:
       - name: Wait for the native client build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run watch 48667627668 --repo ${{ github.repository }} --exit-status --interval 10
+        run: gh run watch 48670900060 --repo ${{ github.repository }} --exit-status --interval 10
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '48667627668'
+          run-id: '48670900060'
           name: signal-inline-windows-x64
           path: signal-inline/native-smoke/SignalInline
       - name: Verify actual Windows child, move, resize and account switch
@@ -50,7 +50,7 @@ jobs:
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           $install = & $vswhere -latest -products '*' -property installationPath
           $csc = Join-Path $install 'MSBuild\Current\Bin\Roslyn\csc.exe'
-          & $csc /nologo /platform:x64 /target:exe /out:Smoke.exe /win32manifest:smoke.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /codepage:65001 SignalWorkspace.cs Smoke.cs
+          & $csc /nologo /platform:x64 /target:exe /out:Smoke.exe /win32manifest:smoke.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /codepage:65001 SignalWorkspace.cs Smoke.cs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $test = Start-Process .\Smoke.exe -NoNewWindow -PassThru -RedirectStandardOutput native-probe.log -RedirectStandardError native-probe-errors.log
           if (!$test.WaitForExit(80000)) { Stop-Process -Id $test.Id -Force; Get-Content native-probe.log,native-probe-errors.log; throw 'Native composer exceeded its test deadline' }

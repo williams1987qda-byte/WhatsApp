@@ -1,0 +1,43 @@
+name: Diagnose packaged Signal startup
+on:
+  push:
+    branches: [signal-inline-windows]
+    paths: [.github/workflows/signal-startup-smoke.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48492864928'
+          name: signal-inline-windows-x64
+          path: signal
+      - name: Start from a clean Windows profile
+        shell: pwsh
+        run: |
+          $env:CHATTRANSLATOR_SIGNAL_PIPE = 'ctsignal-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          $exe = Join-Path $PWD 'signal\ChatTranslatorSignal.exe'
+          $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardError (Join-Path $PWD 'signal-stderr.txt') -RedirectStandardOutput (Join-Path $PWD 'signal-stdout.txt')
+          try {
+            for ($attempt = 0; $attempt -lt 50; $attempt++) {
+              Start-Sleep -Seconds 1
+              $p.Refresh()
+              if ($p.HasExited) { throw "Signal exited before showing a window: $($p.ExitCode)" }
+              if ($p.MainWindowHandle -ne 0) { Write-Host "Signal window found after $($attempt + 1) seconds"; return }
+            }
+            throw 'Signal did not create a visible main window within 50 seconds'
+          } finally {
+            foreach ($file in @('signal-stderr.txt','signal-stdout.txt')) {
+              if (Test-Path $file) { Get-Content $file -Tail 60 }
+            }
+            $logPath = Join-Path $env:APPDATA 'ChatTranslator-Signal\logs'
+            if (Test-Path $logPath) {
+              Get-ChildItem $logPath -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { Get-Content $_.FullName -Tail 30 }
+            }
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }

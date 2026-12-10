@@ -1,0 +1,475 @@
+diff --git a/app/main.main.ts b/app/main.main.ts
+index e8cfc1d..4424f9b 100644
+--- a/app/main.main.ts
++++ b/app/main.main.ts
+@@ -1,6 +1,7 @@
+ // Copyright 2017 Signal Messenger, LLC
+ // SPDX-License-Identifier: AGPL-3.0-only
+ 
++import { translateInline } from './inlineTranslation.main.ts';
+ import { join, normalize, extname, dirname, basename } from 'node:path';
+ import { pathToFileURL } from 'node:url';
+ import * as os from 'node:os';
+@@ -169,6 +170,15 @@ if (OS.isMacOS()) {
+ // Keep a global reference of the window object, if you don't, the window will
+ //   be closed automatically when the JavaScript object is garbage collected.
+ let mainWindow: BrowserWindow | undefined;
++ipc.handle('chat-translator:inline', (event, request: unknown) => {
++  if (
++    event.sender !== mainWindow?.webContents ||
++    event.senderFrame !== mainWindow.webContents.mainFrame
++  ) {
++    throw new Error('Invalid translation origin');
++  }
++  return translateInline(request);
++});
+ let mainWindowCreated = false;
+ let loadingWindow: BrowserWindow | undefined;
+ 
+diff --git a/app/user_config.main.ts b/app/user_config.main.ts
+index 133768a..aec71f7 100644
+--- a/app/user_config.main.ts
++++ b/app/user_config.main.ts
+@@ -6,9 +6,7 @@ import { mkdirSync } from 'node:fs';
+ import { app } from 'electron';
+ 
+ import { start } from './base_config.node.ts';
+-import config from './config.main.ts';
+ import * as Errors from '../ts/types/errors.std.ts';
+-import OS from '../ts/util/os/osMain.node.ts';
+ 
+ let userData: string | undefined;
+ // Use separate data directory for benchmarks & development
+@@ -16,16 +14,8 @@ if (process.env.SIGNAL_TEST_INFRA_TEST) {
+   // Signal-Test-Infra-Private uses this
+   // oxlint-disable-next-line no-console
+   console.info('skipping user data override for test');
+-} else if (config.has('storagePath')) {
+-  userData = String(config.get('storagePath'));
+-} else if (config.has('storageProfile')) {
+-  userData = join(
+-    app.getPath('appData'),
+-    // oxlint-disable-next-line typescript/restrict-template-expressions
+-    `Signal-${config.get('storageProfile')}`
+-  );
+-} else if (OS.isAppImage()) {
+-  userData = join(app.getPath('appData'), `${app.getName()} AppImage`);
++} else {
++  userData = join(app.getPath('appData'), 'ChatTranslator-Signal');
+ }
+ 
+ if (userData !== undefined) {
+diff --git a/config/production.json b/config/production.json
+index 074a68f..b85a692 100644
+--- a/config/production.json
++++ b/config/production.json
+@@ -17,5 +17,5 @@
+   "genericServerPublicParams": "AeCO67P9mIv1yUHkdeZ9JF789GDbox61GvTqq3S4kYc1ADUWxWHQygU390tv1oRWt9WjkdZlU7mKkifF59ftjE+2ZlMmxns6I+ySiLpR8FEmfu+TGpVp3zYTjNV93obJJTyBCCsSHVETCyQRbKdCyb5TMa6LGrvcZaX0Q/VAavhuNA/m4kSiRMgSnYrUjGhVekdDnF+7xioo4wvFnxjIDh7uJQrYOWD6MloNGX7St5gbysTuQQ7i/HI38b9V8x8mKazuDSXxB//BKGZx/XHkK8cHX+QK1MPxYUVM1/CBI5oW",
+   "backupServerPublicParams": "AZwNSU55fsFCbgaxGRD11wO1juAs8Yr5GF8FPlGzzvdJJIKH5/4CC7ZJSOe3yL2vturVaRU2Cx0n751Vt8wkj1Y4pyiScu0/S10n647ipo+iq97JZQv+UOlwH8ThyNlGT5DfxXCwTqivxHuXvZpuezPgHk5Gxl5aC6xuNxOnwmFlmu4CeSgdhW8+Pp0vAJOQ1MsU2D0+/kzI+tU94nB3tybY/Ao1AcGW2q41uKQbnOJUWwmQaFT6s+xTISgzsg7CPox6oORGX8rnyk/9lic3DbGsUHctIVpMAl/ogJBb4aYC",
+   "stripePublishableKey": "pk_live_6cmGZopuTsV8novGgJJW9JpC00vLIgtQ1D",
+-  "updatesEnabled": true
++  "updatesEnabled": false
+ }
+diff --git a/package.json b/package.json
+index 977ef63..c664f2d 100644
+--- a/package.json
++++ b/package.json
+@@ -2,7 +2,7 @@
+   "$schema": "./package.schema.json",
+   "private": true,
+   "name": "signal-desktop",
+-  "productName": "Signal",
++  "productName": "ChatTranslatorSignal",
+   "description": "Private messaging from your desktop",
+   "desktopName": "signal.desktop",
+   "repository": "https://github.com/signalapp/Signal-Desktop.git",
+@@ -380,7 +380,7 @@
+     }
+   },
+   "build": {
+-    "appId": "org.whispersystems.signal-desktop",
++    "appId": "app.chattranslator.signal",
+     "mac": {
+       "artifactName": "${name}-mac-${arch}-${version}.${ext}",
+       "category": "public.app-category.social-networking",
+@@ -470,38 +470,21 @@
+       }
+     },
+     "win": {
+-      "signtoolOptions": {
+-        "certificateSubjectName": "Signal Messenger, LLC",
+-        "certificateSha1": "8D5E3CD800736C5E1FE459A1F5AA48287D4F6EC6",
+-        "publisherName": "Signal Messenger, LLC",
+-        "sign": "scripts/sign-windows.mjs",
+-        "signingHashAlgorithms": [
+-          "sha256"
+-        ]
+-      },
+-      "artifactName": "${name}-win-${arch}-${version}.${ext}",
++      "artifactName": "ChatTranslatorSignal-${version}-${arch}.${ext}",
+       "icon": "build/icons/win/icon.ico",
+-      "publish": [
+-        {
+-          "provider": "generic",
+-          "url": "https://updates.signal.org/desktop"
+-        }
+-      ],
+       "releaseInfo": {
+         "vendor": {
+           "minOSVersion": "10.0.10240"
+         }
+       },
+-      "signExts": [
+-        ".dll",
+-        ".node"
+-      ],
+       "target": [
+         "nsis"
+       ],
+       "asarUnpack": [
+         "build/icons/win/icon.ico"
+-      ]
++      ],
++      "executableName": "ChatTranslatorSignal",
++      "signAndEditExecutable": false
+     },
+     "nsis": {
+       "deleteAppDataOnUninstall": true,
+diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
+index a7a8921..60b79c2 100644
+--- a/ts/components/CompositionInput.dom.tsx
++++ b/ts/components/CompositionInput.dom.tsx
+@@ -1,6 +1,11 @@
+ // Copyright 2019 Signal Messenger, LLC
+ // SPDX-License-Identifier: AGPL-3.0-only
+ 
++import {
++  inlineTranslator,
++  setInlineAutoTranslation,
++  useInlineAutoTranslation,
++} from './InlineTranslation.dom.tsx';
+ import {
+   useState,
+   useRef,
+@@ -1031,6 +1036,41 @@ export function CompositionInput(props: Props): ReactElement {
+     };
+   }, [isMouseDown]);
+ 
++  const translateAutomatically = useInlineAutoTranslation();
++  const latestConversation = useRef(conversationId);
++  useEffect(() => {
++    latestConversation.current = conversationId;
++  }, [conversationId]);
++  const [translationLanguage, setTranslationLanguage] = useState('en');
++  const [translationStatus, setTranslationStatus] = useState('');
++  const translateReply = async () => {
++    const translate = inlineTranslator();
++    const { text, bodyRanges } = getTextAndRanges();
++    if (!translate || !text.trim() || text.length > 4000 || bodyRanges.length) {
++      return;
++    }
++    const original = quillRef.current;
++    const snapshot = original?.getContents();
++    const container = inputContainerRef.current;
++    setTranslationStatus('翻译中…');
++    try {
++      const translated = await translate(text, 'zh', translationLanguage);
++      if (
++        latestConversation.current === conversationId &&
++        container &&
++        inputContainerRef.current === container &&
++        original &&
++        quillRef.current === original &&
++        snapshot &&
++        original.getContents().diff(snapshot).ops.length === 0
++      ) {
++        setContents(translated, undefined, true);
++      }
++      setTranslationStatus('');
++    } catch {
++      setTranslationStatus('翻译失败，请检查接口配置');
++    }
++  };
+   const isInputEnabled = !disabled && !isViewOnceActive;
+ 
+   return (
+@@ -1081,6 +1121,38 @@ export function CompositionInput(props: Props): ReactElement {
+           onClose={() => onCloseLinkPreview?.(conversationId)}
+         />
+       )}
++      {inlineTranslator() && isInputEnabled && !draftEditMessage && (
++        <div style={{ display: 'flex', gap: 8, padding: 6 }}>
++          <label title="开启后，当前聊天中可见的文字会发送到你配置的翻译服务">
++            <input
++              type="checkbox"
++              checked={translateAutomatically}
++              onChange={event => setInlineAutoTranslation(event.target.checked)}
++            />
++            自动译成中文
++          </label>
++          <select
++            aria-label="回复语言"
++            value={translationLanguage}
++            onChange={event => setTranslationLanguage(event.target.value)}
++          >
++            <option value="en">英语</option>
++            <option value="pt">葡萄牙语</option>
++            <option value="es">西班牙语</option>
++            <option value="fr">法语</option>
++            <option value="de">德语</option>
++            <option value="ja">日语</option>
++          </select>
++          <button
++            type="button"
++            disabled={translationStatus === '翻译中…'}
++            onClick={() => void translateReply()}
++          >
++            翻译回复
++          </button>
++          <span role="status">{translationStatus}</span>
++        </div>
++      )}
+       {children}
+       {isViewOnceActive && (
+         <div className="module-composition-input__view-once-placeholder">
+diff --git a/ts/components/conversation/Message.dom.tsx b/ts/components/conversation/Message.dom.tsx
+index 7c0f5da..2aca3a2 100644
+--- a/ts/components/conversation/Message.dom.tsx
++++ b/ts/components/conversation/Message.dom.tsx
+@@ -35,6 +35,7 @@ import type { ViewStoryActionCreatorType } from '../../state/ducks/stories.prelo
+ import { ReadStatus } from '../../messages/MessageReadStatus.std.ts';
+ import { Avatar, AvatarSize } from '../Avatar.dom.tsx';
+ import { AvatarSpacer } from '../AvatarSpacer.dom.tsx';
++import { InlineTranslation } from '../InlineTranslation.dom.tsx';
+ import { MessageBodyReadMore } from './MessageBodyReadMore.dom.tsx';
+ import { MessageMetadata } from './MessageMetadata.dom.tsx';
+ import { MessageTextMetadataSpacer } from './MessageTextMetadataSpacer.dom.tsx';
+@@ -2468,6 +2469,12 @@ export class Message extends PureComponent<Props, State> {
+             textAttachment={textAttachment}
+           />
+         )}
++        {messageStatusContents == null &&
++          direction === 'incoming' &&
++          text &&
++          !deletedForEveryone &&
++          !textAttachment &&
++          !bodyRanges?.length && <InlineTranslation key={id} text={text} />}
+         {this.#getMetadataPlacement() === MetadataPlacement.InlineWithText && (
+           <MessageTextMetadataSpacer metadataWidth={metadataWidth} />
+         )}
+diff --git a/ts/windows/main/start.preload.ts b/ts/windows/main/start.preload.ts
+index a9638bc..124fc2e 100644
+--- a/ts/windows/main/start.preload.ts
++++ b/ts/windows/main/start.preload.ts
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: AGPL-3.0-only
+ 
+ // oxlint-disable signal-desktop/enforce-file-suffix
+-import { contextBridge } from 'electron';
++import { contextBridge, ipcRenderer } from 'electron';
+ 
+ import { createLogger } from '../../logging/log.std.ts';
+ 
+@@ -194,4 +194,11 @@ if (window.SignalContext.config.ciMode === 'full') {
+ if (getEnvironment() !== Environment.Test) {
+   contextBridge.exposeInMainWorld('showDebugLog', window.IPC.showDebugLog);
+   contextBridge.exposeInMainWorld('startApp', window.startApp);
++  if (process.env.CHATTRANSLATOR_SIGNAL_PIPE) {
++    contextBridge.exposeInMainWorld(
++      'InlineTranslate',
++      (text: string, source: string, target: string) =>
++        ipcRenderer.invoke('chat-translator:inline', { text, source, target })
++    );
++  }
+ }
+diff --git a/app/inlineTranslation.main.ts b/app/inlineTranslation.main.ts
+new file mode 100644
+index 0000000..c02f061
+--- /dev/null
++++ b/app/inlineTranslation.main.ts
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { createConnection } from 'node:net';
++
++export function translateInline(value: unknown): Promise<string> {
++  const pipe = process.env.CHATTRANSLATOR_SIGNAL_PIPE;
++  if (
++    !pipe ||
++    !/^ctsignal-[a-f0-9]{32}$/.test(pipe) ||
++    !value ||
++    typeof value !== 'object'
++  ) {
++    return Promise.reject(new Error('Translation unavailable'));
++  }
++  const { text, source, target } = value as Record<string, unknown>;
++  if (
++    typeof text !== 'string' ||
++    !text.trim() ||
++    text.length > 4000 ||
++    typeof source !== 'string' ||
++    !['auto', 'zh'].includes(source) ||
++    typeof target !== 'string' ||
++    !/^[a-z]{2,3}$/.test(target)
++  ) {
++    return Promise.reject(new Error('Invalid translation request'));
++  }
++  return new Promise((resolve, reject) => {
++    const connection = createConnection('\\\\.\\pipe\\' + pipe);
++    let result = '';
++    connection.setTimeout(45000);
++    connection.setEncoding('utf8');
++    connection.once('connect', () =>
++      connection.write(JSON.stringify({ text, source, target }) + '\n')
++    );
++    connection.on('data', (data: string) => {
++      result += data;
++      if (result.length > 30000) {
++        connection.destroy(new Error('Invalid translation response'));
++      }
++    });
++    connection.once('end', () => {
++      try {
++        const response = JSON.parse(result);
++        if (typeof response.text !== 'string' || !response.text.trim()) {
++          throw new Error('Translation unavailable');
++        }
++        resolve(response.text);
++      } catch {
++        reject(new Error('Translation unavailable'));
++      }
++    });
++    connection.once('timeout', () =>
++      connection.destroy(new Error('Translation timed out'))
++    );
++    connection.once('error', () =>
++      reject(new Error('Translation unavailable'))
++    );
++    connection.once('close', () =>
++      reject(new Error('Translation connection closed'))
++    );
++  });
++}
+diff --git a/ts/components/InlineTranslation.dom.tsx b/ts/components/InlineTranslation.dom.tsx
+new file mode 100644
+index 0000000..f3b569f
+--- /dev/null
++++ b/ts/components/InlineTranslation.dom.tsx
+@@ -0,0 +1,118 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { useEffect, useRef, useState } from 'react';
++
++type Translate = (
++  text: string,
++  source: string,
++  target: string
++) => Promise<string>;
++
++export function inlineTranslator(): Translate | undefined {
++  return (window as Window & { InlineTranslate?: Translate }).InlineTranslate;
++}
++
++const AUTO_TRANSLATE = 'chat-translator:auto-translate';
++const AUTO_TRANSLATE_EVENT = 'chat-translator:auto-translate-changed';
++
++export function useInlineAutoTranslation() {
++  const [enabled, setEnabled] = useState(
++    () => localStorage.getItem(AUTO_TRANSLATE) === 'true'
++  );
++  useEffect(() => {
++    const read = () =>
++      setEnabled(localStorage.getItem(AUTO_TRANSLATE) === 'true');
++    window.addEventListener(AUTO_TRANSLATE_EVENT, read);
++    return () => window.removeEventListener(AUTO_TRANSLATE_EVENT, read);
++  }, []);
++  return enabled;
++}
++
++export function setInlineAutoTranslation(enabled: boolean) {
++  localStorage.setItem(AUTO_TRANSLATE, String(enabled));
++  window.dispatchEvent(new Event(AUTO_TRANSLATE_EVENT));
++}
++
++const allowed = new Map<string, Promise<string>>();
++let active = 0;
++
++export function InlineTranslation({ text }: { text: string }) {
++  const enabled = useInlineAutoTranslation();
++  const element = useRef<HTMLDivElement>(null);
++  const [visible, show] = useState(false);
++  const [result, setResult] = useState<{ text: string; translation: string }>();
++  useEffect(() => {
++    if (!element.current) {
++      return;
++    }
++    const observer = new IntersectionObserver(([entry]) =>
++      show(entry?.isIntersecting ?? false)
++    );
++    observer.observe(element.current);
++    return () => observer.disconnect();
++  }, []);
++  useEffect(() => {
++    const translate = inlineTranslator();
++    if (
++      !enabled ||
++      !visible ||
++      !translate ||
++      !text.trim() ||
++      text.length > 4000
++    ) {
++      return;
++    }
++    let disposed = false;
++    const timer = setInterval(() => {
++      if (!allowed.has(text) && active >= 3) {
++        return;
++      }
++      clearInterval(timer);
++      let pending = allowed.get(text);
++      if (!pending) {
++        active += 1;
++        pending = translate(text, 'auto', 'zh').finally(() => {
++          active -= 1;
++        });
++        if (allowed.size >= 250) {
++          const oldest = allowed.keys().next();
++          if (!oldest.done) {
++            allowed.delete(oldest.value);
++          }
++        }
++        allowed.set(text, pending);
++      }
++      void pending.then(
++        translation => {
++          if (!disposed) {
++            setResult({ text, translation });
++          }
++        },
++        () => {
++          allowed.delete(text);
++        }
++      );
++    }, 350);
++    return () => {
++      disposed = true;
++      clearInterval(timer);
++    };
++  }, [enabled, text, visible]);
++  return (
++    <div ref={element} style={{ minHeight: 1 }}>
++      {enabled &&
++        result?.text === text &&
++        result.translation.trim() !== text.trim() && (
++          <div
++            style={{
++              borderTop: '1px solid currentColor',
++              marginTop: 5,
++              paddingTop: 5,
++              whiteSpace: 'pre-wrap',
++            }}
++          >
++            {result.translation}
++          </div>
++        )}
++    </div>
++  );
++}

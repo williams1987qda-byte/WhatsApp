@@ -45,6 +45,7 @@ namespace ChatTranslator
                 form.Controls.Add(work);
                 var began = DateTime.UtcNow;
                 var confirmed = 0;
+                var moved = false;
                 form.Shown += (sender, e) =>
                 {
                     form.BeginInvoke((Action)(() =>
@@ -69,10 +70,18 @@ namespace ChatTranslator
                     var standalone = Read<bool>(work, "standalone");
                     var visible = window != IntPtr.Zero && IsWindowVisible(window);
                     var docked = visible && (hit == window || GetAncestor(hit, 2) == window);
-                    if (visible && (separate ? standalone : docked || standalone))
+                    if (visible && (separate ? standalone : docked && !standalone))
                     {
                         if (++confirmed >= 4)
                         {
+                            if (!separate && !moved)
+                            {
+                                moved = true;
+                                confirmed = 0;
+                                form.Location = new Point(form.Left + 70, form.Top + 45);
+                                form.Size = new Size(form.Width - 65, form.Height - 40);
+                                return;
+                            }
                             var title = new StringBuilder(250);
                             GetWindowText(window, title, title.Capacity);
                             Console.WriteLine("PASS mode=" + (standalone ? "standalone" : "workspace") + " title=" + title + " status=" + status.Text);

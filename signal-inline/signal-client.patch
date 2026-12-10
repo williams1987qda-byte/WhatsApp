@@ -534,12 +534,11 @@ index 7c0f5da47..2aca3a2f9 100644
  import { MessageBodyReadMore } from './MessageBodyReadMore.dom.tsx';
  import { MessageMetadata } from './MessageMetadata.dom.tsx';
  import { MessageTextMetadataSpacer } from './MessageTextMetadataSpacer.dom.tsx';
-@@ -2468,6 +2469,12 @@ export class Message extends PureComponent<Props, State> {
+@@ -2468,6 +2469,11 @@ export class Message extends PureComponent<Props, State> {
              textAttachment={textAttachment}
            />
          )}
 +        {messageStatusContents == null &&
-+          direction === 'incoming' &&
 +          text &&
 +          !deletedForEveryone &&
 +          !textAttachment &&

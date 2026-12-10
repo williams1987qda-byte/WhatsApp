@@ -16,6 +16,7 @@ namespace ChatTranslator
     {
         internal string Name = "ctsignal-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         internal bool Active;
+        internal SignalTranslationBridge(TranslationProviders providers) { }
         public void Dispose() { }
     }
     internal static class Smoke

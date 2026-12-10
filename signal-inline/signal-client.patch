@@ -1,5 +1,5 @@
 diff --git a/app/main.main.ts b/app/main.main.ts
-index e8cfc1d..3a4cf47 100644
+index e8cfc1d..fa81d74 100644
 --- a/app/main.main.ts
 +++ b/app/main.main.ts
 @@ -1,6 +1,8 @@
@@ -27,7 +27,7 @@ index e8cfc1d..3a4cf47 100644
  let mainWindowCreated = false;
  let loadingWindow: BrowserWindow | undefined;
  
-@@ -782,7 +793,27 @@ async function createWindow() {
+@@ -782,7 +793,42 @@ async function createWindow() {
    log.info('Initializing BrowserWindow config:', windowOptions);
  
    // Create the browser window.
@@ -52,10 +52,25 @@ index e8cfc1d..3a4cf47 100644
 +      return;
 +    }
 +  }
++
++  if (isHosted) {
++    const hostedWindow = mainWindow;
++    const focusHostedContents = () => {
++      setImmediate(() => {
++        if (!hostedWindow.isDestroyed() && hostedWindow.isVisible() &&
++            !hostedWindow.webContents.isDestroyed()) {
++          hostedWindow.webContents.focus();
++        }
++      });
++    };
++    hostedWindow.hookWindowMessage(0x0007, focusHostedContents); // WM_SETFOCUS
++    hostedWindow.hookWindowMessage(0x0021, focusHostedContents); // WM_MOUSEACTIVATE
++    hostedWindow.on('focus', focusHostedContents);
++  }
  
    mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
      log.error(Errors.toLogFormat(error));
-@@ -2473,7 +2504,7 @@ app.on('ready', async () => {
+@@ -2473,7 +2519,7 @@ app.on('ready', async () => {
          if (!loadingWindow) {
            return;
          }
@@ -279,7 +294,7 @@ index d1eae25..20b18e6 100644
 +  return binding?.dockDesktopWindow(child, parent, parentPid) ?? 120;
 +}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..1287b21 100644
+index a7a8921..69194ef 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -294,7 +309,7 @@ index a7a8921..1287b21 100644
  import {
    useState,
    useRef,
-@@ -1031,6 +1036,52 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1031,6 +1036,71 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -306,28 +321,40 @@ index a7a8921..1287b21 100644
 +  const languagePreference = conversationId ? `chat-translator:reply:${conversationId}` : '';
 +  const defaultLanguage = languagePreference ? localStorage.getItem(languagePreference) : null;
 +  const [translationLanguage, setTranslationLanguage] = useState(defaultLanguage ?? 'en');
++  const [translationStatus, setTranslationStatus] = useState('');
++  const [translationDraft, setTranslationDraft] = useState('');
++  const pendingReply = useRef<symbol | null>(null);
++  useEffect(() => {
++    pendingReply.current = null;
++    setTranslationDraft('');
++    setTranslationStatus('');
++    return () => { pendingReply.current = null; };
++  }, [conversationId]);
 +  useEffect(() => {
 +    setTranslationLanguage(defaultLanguage ?? 'en');
-+    setTranslationStatus('');
 +  }, [conversationId, defaultLanguage]);
-+  const [translationStatus, setTranslationStatus] = useState('');
++
 +  const translateReply = async () => {
++    if (pendingReply.current) return;
 +    const translate = inlineTranslator();
-+    const { text, bodyRanges } = getTextAndRanges();
++    const text = translationDraft.trim();
 +    if (!translate) {
 +      setTranslationStatus('翻译连接尚未就绪，请从翻译器打开 Signal');
 +      return;
 +    }
-+    if (!text.trim() || text.length > 4000 || bodyRanges.length) {
-+      setTranslationStatus('请输入 4000 字以内的纯文字回复');
++    if (!text || text.length > 4000) {
++      setTranslationStatus('请输入 4000 字以内的中文回复');
 +      return;
 +    }
 +    const original = quillRef.current;
 +    const snapshot = original?.getContents();
 +    const container = inputContainerRef.current;
++    const request = Symbol();
++    pendingReply.current = request;
 +    setTranslationStatus('翻译中…');
 +    try {
 +      const translated = await translate(text, 'zh', translationLanguage);
++      if (pendingReply.current !== request) return;
 +      if (
 +        latestConversation.current === conversationId &&
 +        container &&
@@ -338,21 +365,54 @@ index a7a8921..1287b21 100644
 +        original.getContents().diff(snapshot).ops.length === 0
 +      ) {
 +        setContents(translated, undefined, true);
++        setTranslationDraft('');
++        focus();
++        setTranslationStatus('译文已填入消息框');
++      } else {
++        setTranslationStatus('消息框内容已变化，中文草稿仍保留');
 +      }
-+      setTranslationStatus('');
 +    } catch {
-+      setTranslationStatus('翻译失败，请检查接口配置');
++      if (pendingReply.current === request)
++        setTranslationStatus('翻译失败，请检查「设置 → 翻译接口」');
++    } finally {
++      if (pendingReply.current === request) pendingReply.current = null;
 +    }
 +  };
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1081,6 +1132,42 @@ export function CompositionInput(props: Props): ReactElement {
-           onClose={() => onCloseLinkPreview?.(conversationId)}
-         />
-       )}
+@@ -1109,6 +1179,69 @@ export function CompositionInput(props: Props): ReactElement {
+           </>
+         )}
+       </div>
 +      {isInputEnabled && !draftEditMessage && (
-+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: 6 }}>
++        <div
++          style={{ borderTop: '1px solid var(--color-gray-25, #ddd)', padding: '6px 8px' }}
++          onMouseDown={event => event.stopPropagation()}
++        >
++          <textarea
++            aria-label="中文翻译回复"
++            placeholder="输入中文，Enter 翻译并填入消息框"
++            maxLength={4000}
++            rows={2}
++            value={translationDraft}
++            readOnly={translationStatus === '翻译中…'}
++            onChange={event => setTranslationDraft(event.target.value)}
++            onKeyDown={event => {
++              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing &&
++                  event.keyCode !== 229) {
++                event.preventDefault();
++                event.stopPropagation();
++                void translateReply();
++              }
++            }}
++            style={{
++              width: '100%', boxSizing: 'border-box', resize: 'vertical',
++              border: '1px solid #a9b7c4', borderRadius: 6, padding: 6,
++              background: 'transparent', color: 'inherit', font: 'inherit',
++            }}
++          />
++          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
 +          <label title="开启后，当前聊天中可见的文字会发送到你配置的翻译服务">
 +            <input
 +              type="checkbox"
@@ -385,11 +445,12 @@ index a7a8921..1287b21 100644
 +            翻译回复
 +          </button>
 +          <span role="status">{translationStatus}</span>
++          </div>
 +        </div>
 +      )}
-       {children}
-       {isViewOnceActive && (
-         <div className="module-composition-input__view-once-placeholder">
+       {showViewOnceButton && (
+         <div className="module-composition-input__view-once-button">
+           <AxoTooltip.Root
 diff --git a/ts/components/conversation/Message.dom.tsx b/ts/components/conversation/Message.dom.tsx
 index 7c0f5da..2aca3a2 100644
 --- a/ts/components/conversation/Message.dom.tsx
@@ -507,10 +568,10 @@ index 0000000..c02f061
 +}
 diff --git a/ts/components/InlineTranslation.dom.tsx b/ts/components/InlineTranslation.dom.tsx
 new file mode 100644
-index 0000000..f3b569f
+index 0000000..2ce8fee
 --- /dev/null
 +++ b/ts/components/InlineTranslation.dom.tsx
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,127 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { useEffect, useRef, useState } from 'react';
 +
@@ -552,6 +613,8 @@ index 0000000..f3b569f
 +  const enabled = useInlineAutoTranslation();
 +  const element = useRef<HTMLDivElement>(null);
 +  const [visible, show] = useState(false);
++  const [failed, setFailed] = useState(false);
++  const [attempt, retry] = useState(0);
 +  const [result, setResult] = useState<{ text: string; translation: string }>();
 +  useEffect(() => {
 +    if (!element.current) {
@@ -574,6 +637,7 @@ index 0000000..f3b569f
 +    ) {
 +      return;
 +    }
++    setFailed(false);
 +    let disposed = false;
 +    const timer = setInterval(() => {
 +      if (!allowed.has(text) && active >= 3) {
@@ -602,6 +666,7 @@ index 0000000..f3b569f
 +        },
 +        () => {
 +          allowed.delete(text);
++          if (!disposed) setFailed(true);
 +        }
 +      );
 +    }, 350);
@@ -609,9 +674,14 @@ index 0000000..f3b569f
 +      disposed = true;
 +      clearInterval(timer);
 +    };
-+  }, [enabled, text, visible]);
++  }, [attempt, enabled, text, visible]);
 +  return (
 +    <div ref={element} style={{ minHeight: 1 }}>
++      {enabled && failed && (
++        <button type="button" onClick={event => { event.stopPropagation(); retry(value => value + 1); }}>
++          译文未显示，重试
++        </button>
++      )}
 +      {enabled &&
 +        result?.text === text &&
 +        result.translation.trim() !== text.trim() && (

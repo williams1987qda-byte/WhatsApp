@@ -136,7 +136,7 @@ index 977ef63..c664f2d 100644
      "nsis": {
        "deleteAppDataOnUninstall": true,
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..60b79c2 100644
+index a7a8921..9e54070 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -151,7 +151,7 @@ index a7a8921..60b79c2 100644
  import {
    useState,
    useRef,
-@@ -1031,6 +1036,41 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1031,6 +1036,46 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -165,7 +165,12 @@ index a7a8921..60b79c2 100644
 +  const translateReply = async () => {
 +    const translate = inlineTranslator();
 +    const { text, bodyRanges } = getTextAndRanges();
-+    if (!translate || !text.trim() || text.length > 4000 || bodyRanges.length) {
++    if (!translate) {
++      setTranslationStatus('翻译连接尚未就绪，请从翻译器打开 Signal');
++      return;
++    }
++    if (!text.trim() || text.length > 4000 || bodyRanges.length) {
++      setTranslationStatus('请输入 4000 字以内的纯文字回复');
 +      return;
 +    }
 +    const original = quillRef.current;
@@ -193,12 +198,12 @@ index a7a8921..60b79c2 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1081,6 +1121,38 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1081,6 +1126,38 @@ export function CompositionInput(props: Props): ReactElement {
            onClose={() => onCloseLinkPreview?.(conversationId)}
          />
        )}
-+      {inlineTranslator() && isInputEnabled && !draftEditMessage && (
-+        <div style={{ display: 'flex', gap: 8, padding: 6 }}>
++      {isInputEnabled && !draftEditMessage && (
++        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: 6 }}>
 +          <label title="开启后，当前聊天中可见的文字会发送到你配置的翻译服务">
 +            <input
 +              type="checkbox"
@@ -258,7 +263,7 @@ index 7c0f5da..2aca3a2 100644
            <MessageTextMetadataSpacer metadataWidth={metadataWidth} />
          )}
 diff --git a/ts/windows/main/start.preload.ts b/ts/windows/main/start.preload.ts
-index a9638bc..124fc2e 100644
+index a9638bc..acdf737 100644
 --- a/ts/windows/main/start.preload.ts
 +++ b/ts/windows/main/start.preload.ts
 @@ -2,7 +2,7 @@
@@ -270,17 +275,15 @@ index a9638bc..124fc2e 100644
  
  import { createLogger } from '../../logging/log.std.ts';
  
-@@ -194,4 +194,11 @@ if (window.SignalContext.config.ciMode === 'full') {
+@@ -194,4 +194,9 @@ if (window.SignalContext.config.ciMode === 'full') {
  if (getEnvironment() !== Environment.Test) {
    contextBridge.exposeInMainWorld('showDebugLog', window.IPC.showDebugLog);
    contextBridge.exposeInMainWorld('startApp', window.startApp);
-+  if (process.env.CHATTRANSLATOR_SIGNAL_PIPE) {
-+    contextBridge.exposeInMainWorld(
-+      'InlineTranslate',
-+      (text: string, source: string, target: string) =>
-+        ipcRenderer.invoke('chat-translator:inline', { text, source, target })
-+    );
-+  }
++  contextBridge.exposeInMainWorld(
++    'InlineTranslate',
++    (text: string, source: string, target: string) =>
++      ipcRenderer.invoke('chat-translator:inline', { text, source, target })
++  );
  }
 diff --git a/app/inlineTranslation.main.ts b/app/inlineTranslation.main.ts
 new file mode 100644

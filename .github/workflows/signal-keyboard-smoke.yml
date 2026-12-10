@@ -117,13 +117,18 @@ jobs:
                     Console.WriteLine("Dock error: " + File.ReadAllText("focus-error.txt")); form.Close(); return;
                   }
                   if (!typed && File.Exists("focus-ready.txt")) {
-                    form.Activate();
+                    Console.WriteLine("Renderer ready, dispatching mouse");
+                    Console.Out.Flush();
                     var point = panel.PointToScreen(new Point(160, 100));
                     SetCursorPos(point.X, point.Y);
                     mouse_event(2, 0, 0, 0, UIntPtr.Zero);
                     mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                    Console.WriteLine("Mouse queued");
+                    Console.Out.Flush();
                     typed = true;
                     form.BeginInvoke((Action)(() => {
+                      Console.WriteLine("Dispatching key events");
+                      Console.Out.Flush();
                       foreach (var key in "SIGNAL KEYBOARD 123") {
                         keybd_event((byte)key, 0, 0, UIntPtr.Zero);
                         keybd_event((byte)key, 0, 2, UIntPtr.Zero);

@@ -1,5 +1,5 @@
 diff --git a/app/main.main.ts b/app/main.main.ts
-index e8cfc1d..fa81d74 100644
+index e8cfc1d..9bca6a7 100644
 --- a/app/main.main.ts
 +++ b/app/main.main.ts
 @@ -1,6 +1,8 @@
@@ -7,11 +7,11 @@ index e8cfc1d..fa81d74 100644
  // SPDX-License-Identifier: AGPL-3.0-only
  
 +import { dockDesktopWindow } from '@signalapp/windows-ucv';
-+import { translateInline } from './inlineTranslation.main.ts';
++import { pollInlineDraft, translateInline } from './inlineTranslation.main.ts';
  import { join, normalize, extname, dirname, basename } from 'node:path';
  import { pathToFileURL } from 'node:url';
  import * as os from 'node:os';
-@@ -169,6 +171,15 @@ if (OS.isMacOS()) {
+@@ -169,6 +171,21 @@ if (OS.isMacOS()) {
  // Keep a global reference of the window object, if you don't, the window will
  //   be closed automatically when the JavaScript object is garbage collected.
  let mainWindow: BrowserWindow | undefined;
@@ -24,10 +24,16 @@ index e8cfc1d..fa81d74 100644
 +  }
 +  return translateInline(request);
 +});
++ipc.handle('chat-translator:poll-draft', (event, request: unknown) => {
++  if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
++    throw new Error('Invalid draft origin');
++  }
++  return pollInlineDraft(request);
++});
  let mainWindowCreated = false;
  let loadingWindow: BrowserWindow | undefined;
  
-@@ -782,7 +793,42 @@ async function createWindow() {
+@@ -782,7 +799,42 @@ async function createWindow() {
    log.info('Initializing BrowserWindow config:', windowOptions);
  
    // Create the browser window.
@@ -70,7 +76,7 @@ index e8cfc1d..fa81d74 100644
  
    mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
      log.error(Errors.toLogFormat(error));
-@@ -2473,7 +2519,7 @@ app.on('ready', async () => {
+@@ -2473,7 +2525,7 @@ app.on('ready', async () => {
          if (!loadingWindow) {
            return;
          }
@@ -306,7 +312,7 @@ index eced054..489809d 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..b2bbc1e 100644
+index a7a8921..279f72c 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -337,7 +343,7 @@ index a7a8921..b2bbc1e 100644
      disabled,
      draftBodyRanges,
      draftEditMessage,
-@@ -1031,6 +1038,78 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1031,6 +1038,102 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -363,6 +369,30 @@ index a7a8921..b2bbc1e 100644
 +  useEffect(() => {
 +    setTranslationLanguage(defaultLanguage ?? 'en');
 +  }, [conversationId, defaultLanguage]);
++
++  useEffect(() => {
++    type Poll = (id: string, empty: boolean, ack: string) =>
++      Promise<{ text?: string; id?: string }>;
++    const poll = (window as Window & { InlineDraftPoll?: Poll }).InlineDraftPoll;
++    if (!poll || !conversationId || !isActive || disabled || draftEditMessage || isViewOnceActive) return;
++    let disposed = false;
++    let busy = false;
++    let ack = '';
++    const timer = setInterval(() => {
++      const quill = quillRef.current;
++      if (disposed || busy || !quill) return;
++      busy = true;
++      void poll(conversationId, quill.getLength() <= 1, ack).then(response => {
++        if (disposed) return;
++        if (latestConversation.current !== conversationId || quillRef.current !== quill ||
++            quill.getLength() > 1 || typeof response.text !== 'string' || !response.text.trim() ||
++            typeof response.id !== 'string' || !response.id || response.id === ack) return;
++        setContents(response.text, undefined, true);
++        ack = response.id;
++      }, () => {}).finally(() => { busy = false; });
++    }, 500);
++    return () => { disposed = true; clearInterval(timer); };
++  }, [conversationId, disabled, draftEditMessage, isActive, isViewOnceActive, setContents]);
 +
 +  const translateReply = async () => {
 +    if (pendingReply.current) return;
@@ -416,7 +446,7 @@ index a7a8921..b2bbc1e 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1188,71 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1212,71 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -542,7 +572,7 @@ index 7c0f5da..2aca3a2 100644
            <MessageTextMetadataSpacer metadataWidth={metadataWidth} />
          )}
 diff --git a/ts/windows/main/start.preload.ts b/ts/windows/main/start.preload.ts
-index a9638bc..acdf737 100644
+index a9638bc..1385ba7 100644
 --- a/ts/windows/main/start.preload.ts
 +++ b/ts/windows/main/start.preload.ts
 @@ -2,7 +2,7 @@
@@ -554,10 +584,15 @@ index a9638bc..acdf737 100644
  
  import { createLogger } from '../../logging/log.std.ts';
  
-@@ -194,4 +194,9 @@ if (window.SignalContext.config.ciMode === 'full') {
+@@ -194,4 +194,14 @@ if (window.SignalContext.config.ciMode === 'full') {
  if (getEnvironment() !== Environment.Test) {
    contextBridge.exposeInMainWorld('showDebugLog', window.IPC.showDebugLog);
    contextBridge.exposeInMainWorld('startApp', window.startApp);
++  contextBridge.exposeInMainWorld(
++    'InlineDraftPoll',
++    (conversation: string, empty: boolean, ack: string) =>
++      ipcRenderer.invoke('chat-translator:poll-draft', { conversation, empty, ack })
++  );
 +  contextBridge.exposeInMainWorld(
 +    'InlineTranslate',
 +    (text: string, source: string, target: string) =>
@@ -566,21 +601,15 @@ index a9638bc..acdf737 100644
  }
 diff --git a/app/inlineTranslation.main.ts b/app/inlineTranslation.main.ts
 new file mode 100644
-index 0000000..c02f061
+index 0000000..24f74f9
 --- /dev/null
 +++ b/app/inlineTranslation.main.ts
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,77 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { createConnection } from 'node:net';
 +
 +export function translateInline(value: unknown): Promise<string> {
-+  const pipe = process.env.CHATTRANSLATOR_SIGNAL_PIPE;
-+  if (
-+    !pipe ||
-+    !/^ctsignal-[a-f0-9]{32}$/.test(pipe) ||
-+    !value ||
-+    typeof value !== 'object'
-+  ) {
++  if (!value || typeof value !== 'object') {
 +    return Promise.reject(new Error('Translation unavailable'));
 +  }
 +  const { text, source, target } = value as Record<string, unknown>;
@@ -595,13 +624,37 @@ index 0000000..c02f061
 +  ) {
 +    return Promise.reject(new Error('Invalid translation request'));
 +  }
++  return pipeRequest({ text, source, target }).then(response => {
++    if (typeof response.text !== 'string' || !response.text.trim()) {
++      throw new Error('Translation unavailable');
++    }
++    return response.text;
++  });
++}
++
++export function pollInlineDraft(value: unknown): Promise<Record<string, unknown>> {
++  if (!value || typeof value !== 'object') return Promise.reject(new Error('Invalid draft request'));
++  const { conversation, empty, ack } = value as Record<string, unknown>;
++  if (typeof conversation !== 'string' || !/^[a-f0-9-]{32,36}$/i.test(conversation) ||
++      typeof empty !== 'boolean' || typeof ack !== 'string' ||
++      (ack !== '' && !/^[a-f0-9]{32}$/.test(ack))) {
++    return Promise.reject(new Error('Invalid draft request'));
++  }
++  return pipeRequest({ action: 'poll-draft', conversation, empty: empty ? 'yes' : 'no', ack }, 2500);
++}
++
++function pipeRequest(payload: Record<string, string>, timeout = 45000): Promise<Record<string, unknown>> {
++  const pipe = process.env.CHATTRANSLATOR_SIGNAL_PIPE;
++  if (!pipe || !/^ctsignal-[a-f0-9]{32}$/.test(pipe)) {
++    return Promise.reject(new Error('Translation unavailable'));
++  }
 +  return new Promise((resolve, reject) => {
 +    const connection = createConnection('\\\\.\\pipe\\' + pipe);
 +    let result = '';
-+    connection.setTimeout(45000);
++    connection.setTimeout(timeout);
 +    connection.setEncoding('utf8');
 +    connection.once('connect', () =>
-+      connection.write(JSON.stringify({ text, source, target }) + '\n')
++      connection.write(JSON.stringify(payload) + '\n')
 +    );
 +    connection.on('data', (data: string) => {
 +      result += data;
@@ -612,10 +665,8 @@ index 0000000..c02f061
 +    connection.once('end', () => {
 +      try {
 +        const response = JSON.parse(result);
-+        if (typeof response.text !== 'string' || !response.text.trim()) {
-+          throw new Error('Translation unavailable');
-+        }
-+        resolve(response.text);
++        if (!response || typeof response !== 'object') throw new Error('Invalid response');
++        resolve(response);
 +      } catch {
 +        reject(new Error('Translation unavailable'));
 +      }

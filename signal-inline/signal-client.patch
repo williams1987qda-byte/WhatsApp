@@ -312,7 +312,7 @@ index eced054b7..489809df5 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a89213a..279f72cd5 100644
+index a7a89213a..4a5bcb2a8 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -343,7 +343,7 @@ index a7a89213a..279f72cd5 100644
      disabled,
      draftBodyRanges,
      draftEditMessage,
-@@ -1031,6 +1038,102 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1031,6 +1038,100 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -358,11 +358,9 @@ index a7a89213a..279f72cd5 100644
 +  const defaultLanguage = languagePreference ? localStorage.getItem(languagePreference) : null;
 +  const [translationLanguage, setTranslationLanguage] = useState(defaultLanguage ?? 'en');
 +  const [translationStatus, setTranslationStatus] = useState('');
-+  const [translationDraft, setTranslationDraft] = useState('');
 +  const pendingReply = useRef<symbol | null>(null);
 +  useEffect(() => {
 +    pendingReply.current = null;
-+    setTranslationDraft('');
 +    setTranslationStatus('');
 +    return () => { pendingReply.current = null; };
 +  }, [conversationId]);
@@ -397,14 +395,15 @@ index a7a89213a..279f72cd5 100644
 +  const translateReply = async () => {
 +    if (pendingReply.current) return;
 +    const translate = inlineTranslator();
-+    const captionParts = translatesCaption ? getTextAndRanges() : undefined;
-+    const text = (captionParts?.text ?? translationDraft).trim();
++    if (!translatesCaption) return;
++    const captionParts = getTextAndRanges();
++    const text = captionParts.text.trim();
 +    if (!translate) {
 +      setTranslationStatus('翻译连接尚未就绪，请从翻译器打开 Signal');
 +      return;
 +    }
 +    if (!text || text.length > 4000) {
-+      setTranslationStatus(translatesCaption ? '请输入 4000 字以内的图片配文' : '请输入 4000 字以内的中文回复');
++      setTranslationStatus('请输入 4000 字以内的图片配文');
 +      return;
 +    }
 +    if (captionParts?.bodyRanges.length) {
@@ -418,7 +417,7 @@ index a7a89213a..279f72cd5 100644
 +    pendingReply.current = request;
 +    setTranslationStatus('翻译中…');
 +    try {
-+      const translated = await translate(text, translatesCaption ? 'auto' : 'zh', translationLanguage);
++      const translated = await translate(text, 'auto', translationLanguage);
 +      if (pendingReply.current !== request) return;
 +      if (
 +        latestConversation.current === conversationId &&
@@ -430,9 +429,8 @@ index a7a89213a..279f72cd5 100644
 +        original.getContents().diff(snapshot).ops.length === 0
 +      ) {
 +        setContents(translated, undefined, true);
-+        setTranslationDraft('');
-+        focus();
-+        setTranslationStatus(translatesCaption ? '已填回配文，请确认后保存' : '译文已填入消息框');
++            focus();
++        setTranslationStatus('已填回配文，请确认后保存');
 +      } else {
 +        setTranslationStatus('消息框内容已变化，中文草稿仍保留');
 +      }
@@ -446,7 +444,7 @@ index a7a89213a..279f72cd5 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1212,71 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1210,49 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -455,30 +453,6 @@ index a7a89213a..279f72cd5 100644
 +          style={{ borderTop: '1px solid var(--color-gray-25, #ddd)', padding: '6px 8px' }}
 +          onMouseDown={event => event.stopPropagation()}
 +        >
-+          {!translatesCaption && (
-+          <textarea
-+            aria-label="中文翻译回复"
-+            placeholder="输入中文，Enter 翻译并填入消息框"
-+            maxLength={4000}
-+            rows={2}
-+            value={translationDraft}
-+            readOnly={translationStatus === '翻译中…'}
-+            onChange={event => setTranslationDraft(event.target.value)}
-+            onKeyDown={event => {
-+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing &&
-+                  event.keyCode !== 229) {
-+                event.preventDefault();
-+                event.stopPropagation();
-+                void translateReply();
-+              }
-+            }}
-+            style={{
-+              width: '100%', boxSizing: 'border-box', resize: 'vertical',
-+              border: '1px solid #a9b7c4', borderRadius: 6, padding: 6,
-+              background: 'transparent', color: 'inherit', font: 'inherit',
-+            }}
-+          />
-+          )}
 +          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
 +          {!translatesCaption && <label title="开启后，当前聊天中可见的文字会发送到你配置的翻译服务">
 +            <input
@@ -488,6 +462,7 @@ index a7a89213a..279f72cd5 100644
 +            />
 +            自动译成中文
 +          </label>}
++          {translatesCaption && <>
 +          <select
 +            aria-label="回复语言"
 +            value={translationLanguage}
@@ -509,9 +484,10 @@ index a7a89213a..279f72cd5 100644
 +            disabled={translationStatus === '翻译中…'}
 +            onClick={() => void translateReply()}
 +          >
-+            {translatesCaption ? '翻译配文' : '翻译回复'}
++            翻译配文
 +          </button>
 +          <span role="status">{translationStatus}</span>
++          </>}
 +          </div>
 +        </div>
 +      )}

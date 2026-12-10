@@ -312,7 +312,7 @@ index eced054b7..489809df5 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a89213a..4a5bcb2a8 100644
+index a7a8921..5267e88 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -343,7 +343,50 @@ index a7a89213a..4a5bcb2a8 100644
      disabled,
      draftBodyRanges,
      draftEditMessage,
-@@ -1031,6 +1038,100 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -244,6 +251,10 @@ export function CompositionInput(props: Props): ReactElement {
+   const inputContainerRef = useRef<HTMLDivElement>(null);
+   const quillRef = useRef<Quill>(undefined);
+ 
++  const [replyText, setReplyText] = useState('');
++  const [preparedReply, setPreparedReply] = useState('');
++  const replyDrafts = useRef(new Map<string, string>());
++
+   const propsRef = useRef<Props>(props);
+   const canSendRef = useRef<boolean>(false);
+   const memberRepositoryRef = useRef<MemberRepository>(new MemberRepository());
+@@ -383,12 +394,12 @@ export function CompositionInput(props: Props): ReactElement {
+     const quill = quillRef.current;
+ 
+     if (quill === undefined) {
+-      return;
++      return false;
+     }
+ 
+     if (!canSendRef.current) {
+       log.warn('Not submitting message - cannot send right now');
+-      return;
++      return false;
+     }
+ 
+     const { text, bodyRanges } = getTextAndRanges();
+@@ -401,8 +412,15 @@ export function CompositionInput(props: Props): ReactElement {
+ 
+     if (!didSend) {
+       canSendRef.current = true;
++      return false;
+     }
+-  }, [onSubmit]);
++    if (preparedReply && text.trim() === preparedReply && conversationId) {
++      replyDrafts.current.delete(conversationId);
++      setReplyText('');
++      setPreparedReply('');
++    }
++    return true;
++  }, [conversationId, onSubmit, preparedReply]);
+ 
+   const hasFocus = useCallback(() => {
+     return quillRef.current?.hasFocus() ?? false;
+@@ -1031,6 +1049,108 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -355,12 +398,15 @@ index a7a89213a..4a5bcb2a8 100644
 +  const languageConversation = captionTranslationConversationId ?? conversationId;
 +  const languagePreference = languageConversation ? `chat-translator:reply:${languageConversation}` : '';
 +  const translatesCaption = Boolean(captionTranslationConversationId);
++  const translatesReply = Boolean(conversationId) && !translatesCaption && isActive;
 +  const defaultLanguage = languagePreference ? localStorage.getItem(languagePreference) : null;
 +  const [translationLanguage, setTranslationLanguage] = useState(defaultLanguage ?? 'en');
 +  const [translationStatus, setTranslationStatus] = useState('');
 +  const pendingReply = useRef<symbol | null>(null);
 +  useEffect(() => {
 +    pendingReply.current = null;
++    setReplyText(conversationId ? replyDrafts.current.get(conversationId) ?? '' : '');
++    setPreparedReply('');
 +    setTranslationStatus('');
 +    return () => { pendingReply.current = null; };
 +  }, [conversationId]);
@@ -368,71 +414,65 @@ index a7a89213a..4a5bcb2a8 100644
 +    setTranslationLanguage(defaultLanguage ?? 'en');
 +  }, [conversationId, defaultLanguage]);
 +
-+  useEffect(() => {
-+    type Poll = (id: string, empty: boolean, ack: string) =>
-+      Promise<{ text?: string; id?: string }>;
-+    const poll = (window as Window & { InlineDraftPoll?: Poll }).InlineDraftPoll;
-+    if (!poll || !conversationId || !isActive || disabled || draftEditMessage || isViewOnceActive) return;
-+    let disposed = false;
-+    let busy = false;
-+    let ack = '';
-+    const timer = setInterval(() => {
-+      const quill = quillRef.current;
-+      if (disposed || busy || !quill) return;
-+      busy = true;
-+      void poll(conversationId, quill.getLength() <= 1, ack).then(response => {
-+        if (disposed) return;
-+        if (latestConversation.current !== conversationId || quillRef.current !== quill ||
-+            quill.getLength() > 1 || typeof response.text !== 'string' || !response.text.trim() ||
-+            typeof response.id !== 'string' || !response.id || response.id === ack) return;
-+        setContents(response.text, undefined, true);
-+        ack = response.id;
-+      }, () => {}).finally(() => { busy = false; });
-+    }, 500);
-+    return () => { disposed = true; clearInterval(timer); };
-+  }, [conversationId, disabled, draftEditMessage, isActive, isViewOnceActive, setContents]);
++  const changeReplyText = (text: string) => {
++    if (!conversationId) return;
++    if (text) replyDrafts.current.set(conversationId, text);
++    else replyDrafts.current.delete(conversationId);
++    pendingReply.current = null;
++    setReplyText(text);
++    setPreparedReply('');
++    setTranslationStatus('');
++  };
++
++  const putReplyInEditor = (translation: string) => {
++    setContents(translation);
++    setPreparedReply(translation);
++    setTranslationStatus('再按回车发送译文');
++  };
 +
 +  const translateReply = async () => {
-+    if (pendingReply.current) return;
++    if (pendingReply.current || (!translatesCaption && !translatesReply)) return;
 +    const translate = inlineTranslator();
-+    if (!translatesCaption) return;
-+    const captionParts = getTextAndRanges();
-+    const text = captionParts.text.trim();
 +    if (!translate) {
 +      setTranslationStatus('翻译连接尚未就绪，请从翻译器打开 Signal');
 +      return;
 +    }
++    const parts = getTextAndRanges();
++    const text = (translatesCaption ? parts.text : replyText).trim();
 +    if (!text || text.length > 4000) {
-+      setTranslationStatus('请输入 4000 字以内的图片配文');
++      setTranslationStatus('请输入 4000 字以内的原文');
 +      return;
 +    }
-+    if (captionParts?.bodyRanges.length) {
++    if (translatesCaption && parts.bodyRanges.length) {
 +      setTranslationStatus('请先移除配文中的特殊格式再翻译');
 +      return;
 +    }
-+    const original = quillRef.current;
-+    const snapshot = original?.getContents();
-+    const container = inputContainerRef.current;
++    const editor = quillRef.current;
++    if (!editor) return;
++    const snapshot = editor.getContents();
 +    const request = Symbol();
 +    pendingReply.current = request;
++    setPreparedReply('');
 +    setTranslationStatus('翻译中…');
 +    try {
-+      const translated = await translate(text, 'auto', translationLanguage);
-+      if (pendingReply.current !== request) return;
-+      if (
-+        latestConversation.current === conversationId &&
-+        container &&
-+        inputContainerRef.current === container &&
-+        original &&
-+        quillRef.current === original &&
-+        snapshot &&
-+        original.getContents().diff(snapshot).ops.length === 0
-+      ) {
-+        setContents(translated, undefined, true);
-+            focus();
++      const translation = (await translate(text, 'auto', translationLanguage)).trim();
++      if (pendingReply.current !== request ||
++          latestConversation.current !== conversationId ||
++          quillRef.current !== editor || propsRef.current.disabled ||
++          propsRef.current.draftEditMessage || propsRef.current.isViewOnceActive) return;
++      if (!translation) throw new Error('Empty translation');
++      if (editor.getContents().diff(snapshot).ops.length !== 0 ||
++          (!translatesCaption && editor.getLength() > 1)) {
++        if (!translatesCaption) setPreparedReply(translation);
++        setTranslationStatus('消息框已有草稿，已保留原草稿');
++        return;
++      }
++      if (translatesCaption) {
++        setContents(translation, undefined, true);
++        focus();
 +        setTranslationStatus('已填回配文，请确认后保存');
 +      } else {
-+        setTranslationStatus('消息框内容已变化，中文草稿仍保留');
++        putReplyInEditor(translation);
 +      }
 +    } catch {
 +      if (pendingReply.current === request)
@@ -441,10 +481,21 @@ index a7a89213a..4a5bcb2a8 100644
 +      if (pendingReply.current === request) pendingReply.current = null;
 +    }
 +  };
++
++  const replyReadyToSend = Boolean(preparedReply) &&
++    getTextAndRanges().text.trim() === preparedReply;
++  const activateReply = () => {
++    if (!replyReadyToSend || !translatesReply) {
++      void translateReply();
++      return;
++    }
++    if (!submit()) setTranslationStatus('Signal 暂时无法发送，译文已保留');
++    else setTranslationStatus('');
++  };
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1210,49 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1229,79 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -453,6 +504,33 @@ index a7a89213a..4a5bcb2a8 100644
 +          style={{ borderTop: '1px solid var(--color-gray-25, #ddd)', padding: '6px 8px' }}
 +          onMouseDown={event => event.stopPropagation()}
 +        >
++          {translatesReply && (
++            <textarea
++              aria-label="翻译原文"
++              placeholder="输入原文，回车翻译，再按回车发送。Ctrl+Enter 换行"
++              value={replyText}
++              maxLength={4000}
++              rows={2}
++              style={{ width: '100%', resize: 'vertical', padding: '6px 8px' }}
++              onChange={event => changeReplyText(event.target.value)}
++              onKeyDown={event => {
++                if (event.key !== 'Enter' || event.nativeEvent.isComposing ||
++                    event.nativeEvent.keyCode === 229) return;
++                event.stopPropagation();
++                if (event.ctrlKey || event.shiftKey) return;
++                event.preventDefault();
++                if (!event.repeat) activateReply();
++              }}
++            />
++          )}
++          {translatesReply && preparedReply && !replyReadyToSend && (
++            <div>
++              <span style={{ whiteSpace: 'pre-wrap' }}>{preparedReply}</span>
++              <button type="button" onClick={() => putReplyInEditor(preparedReply)}>
++                替换消息框草稿
++              </button>
++            </div>
++          )}
 +          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
 +          {!translatesCaption && <label title="开启后，当前聊天中可见的文字会发送到你配置的翻译服务">
 +            <input
@@ -462,13 +540,16 @@ index a7a89213a..4a5bcb2a8 100644
 +            />
 +            自动译成中文
 +          </label>}
-+          {translatesCaption && <>
++          {(translatesCaption || translatesReply) && <>
 +          <select
 +            aria-label="回复语言"
 +            value={translationLanguage}
 +            onChange={event => {
 +              const nextLanguage = event.target.value;
 +              if (languagePreference) localStorage.setItem(languagePreference, nextLanguage);
++              pendingReply.current = null;
++              setPreparedReply('');
++              setTranslationStatus('');
 +              setTranslationLanguage(nextLanguage);
 +            }}
 +          >
@@ -482,9 +563,9 @@ index a7a89213a..4a5bcb2a8 100644
 +          <button
 +            type="button"
 +            disabled={translationStatus === '翻译中…'}
-+            onClick={() => void translateReply()}
++            onClick={activateReply}
 +          >
-+            翻译配文
++            {translatesCaption ? '翻译配文' : replyReadyToSend ? '发送译文' : '翻译'}
 +          </button>
 +          <span role="status">{translationStatus}</span>
 +          </>}

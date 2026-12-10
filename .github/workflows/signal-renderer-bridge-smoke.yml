@@ -1,0 +1,76 @@
+name: Test Signal isolated renderer translation bridge
+on:
+  push:
+    branches: [signal-inline-windows]
+    paths: [.github/workflows/signal-renderer-bridge-smoke.yml]
+permissions:
+  contents: read
+jobs:
+  renderer:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - run: npm install --no-save --no-audit --no-fund electron@45.4.1
+      - name: Verify Signal React can reach both translation methods in the preload world
+        shell: pwsh
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/signalapp/Signal-Desktop.git signal-fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C signal-fixture sparse-checkout add ts/windows/main
+          git -C signal-fixture checkout --detach c1bd1e308ca5339577d55b7380f183ab3040bdcc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C signal-fixture apply --include=ts/windows/main/start.preload.ts ../signal-inline/signal-client.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { stripTypeScriptTypes } from 'node:module';
+          const original = readFileSync('signal-fixture/ts/windows/main/start.preload.ts','utf8');
+          const footer = original.slice(original.lastIndexOf('if (getEnvironment() !== Environment.Test) {'));
+          if (!footer.includes('translationWindow.InlineTranslate')) throw new Error('Translation IPC assignment not found');
+          writeFileSync('fixture-preload.cjs', [
+            "const {contextBridge, ipcRenderer} = require('electron');",
+            "const Environment = { Test: 'test' }; const getEnvironment = () => 'production';",
+            "window.IPC = { showDebugLog() {} }; window.startApp = () => {};",
+            stripTypeScriptTypes(footer),
+          ].join('\n'));
+          '@ | Set-Content -Encoding UTF8 build-fixture.mjs
+          node build-fixture.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          const { app, BrowserWindow, ipcMain } = require('electron');
+          const path = require('node:path');
+          const assert = require('node:assert/strict');
+          app.whenReady().then(async () => {
+            const win = new BrowserWindow({
+              show: false,
+              webPreferences: { contextIsolation: true, preload: path.join(__dirname, 'fixture-preload.cjs') }
+            });
+            ipcMain.handle('chat-translator:inline', (_, message) => {
+              assert.deepEqual(message,{text:'你好',source:'zh',target:'pt'});
+              return 'Olá';
+            });
+            ipcMain.handle('chat-translator:poll-draft', (_, message) => {
+              assert.deepEqual(message,{conversation:'test',empty:true,ack:''});
+              return {text:'Olá',id:'draft'};
+            });
+            await win.loadURL('data:text/html;charset=utf-8,<title>Signal bridge fixture</title>');
+            const result = await win.webContents.executeJavaScriptInIsolatedWorld(999, [{
+              code: "(async()=>[await window.InlineTranslate('你好','zh','pt'),await window.InlineDraftPoll('test',true,'')])()"
+            }]);
+            assert.deepEqual(result,['Olá',{text:'Olá',id:'draft'}]);
+            assert.equal(await win.webContents.executeJavaScript("typeof window.InlineTranslate"), 'undefined');
+            console.log('PASS: isolated Signal world sent translation and draft IPC and received both replies');
+            app.exit(0);
+          }).catch(error => { console.error(error); app.exit(1); });
+          '@ | Set-Content -Encoding UTF8 fixture-main.cjs
+          $exe = Join-Path $PWD 'node_modules\electron\dist\electron.exe'
+          $test = Start-Process $exe -ArgumentList 'fixture-main.cjs' -NoNewWindow -PassThru -RedirectStandardOutput result.txt -RedirectStandardError errors.txt
+          if (!$test.WaitForExit(45000)) { Stop-Process -Id $test.Id -Force; Get-Content result.txt,errors.txt; throw 'Renderer test timed out' }
+          Get-Content result.txt,errors.txt
+          exit $test.ExitCode

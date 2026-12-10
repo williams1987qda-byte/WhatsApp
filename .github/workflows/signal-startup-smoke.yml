@@ -49,6 +49,11 @@ jobs:
               if ($attempt -lt 12 -or $p.MainWindowHandle -eq 0) { continue }
               $window = $p.MainWindowHandle
               Write-Host "Signal window found: $($p.MainWindowTitle)"
+              $style = [Smoke.Native]::GetWindowLong($window, -16)
+              $null = [Smoke.Native]::SetWindowLong($window, -16, ($style -band -12845057))
+              if (([Smoke.Native]::GetWindowLong($window, -16) -band 0x00c40000) -ne 0) {
+                throw 'Signal frame could not be removed'
+              }
               if (![Smoke.Native]::SetWindowPos($window, [IntPtr]::Zero, 120, 140, 960, 700, 0x4054)) {
                 throw "Positioning failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
               }

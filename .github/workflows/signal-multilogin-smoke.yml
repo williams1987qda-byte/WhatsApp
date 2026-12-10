@@ -1,0 +1,51 @@
+name: Launch two isolated Signal profiles
+on:
+  push:
+    branches: [signal-inline-windows]
+    paths: [.github/workflows/signal-multilogin-smoke.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  profiles:
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48612430801'
+          name: signal-inline-windows-x64
+          path: SignalInline
+      - name: Open both clients and inspect their profile directories
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'SignalInline\ChatTranslatorSignal.exe'
+          $processes = @()
+          $profiles = @('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')
+          try {
+            foreach ($profile in $profiles) {
+              $env:CHATTRANSLATOR_SIGNAL_PROFILE = $profile
+              $env:CHATTRANSLATOR_SIGNAL_PIPE = "ctsignal-$profile"
+              $processes += Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+              Start-Sleep -Seconds 3
+            }
+            for ($i = 0; $i -lt 35; $i++) {
+              Start-Sleep -Seconds 1
+              foreach ($process in $processes) {
+                $process.Refresh()
+                if ($process.HasExited) { throw "Signal exited: $($process.ExitCode)" }
+              }
+              $windows = @($processes | Where-Object { $_.MainWindowHandle -ne 0 })
+              $folders = @($profiles | Where-Object { Test-Path (Join-Path $env:APPDATA "ChatTranslator-Signal-$_") })
+              if ($windows.Count -eq 2 -and $folders.Count -eq 2) {
+                Write-Host 'PASS: two visible Signal processes with separate Windows data directories'
+                return
+              }
+            }
+            throw 'Did not find two Signal windows with isolated data'
+          } finally {
+            foreach ($process in $processes) {
+              if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+            }
+          }

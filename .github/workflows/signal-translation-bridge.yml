@@ -1,0 +1,92 @@
+name: Test Signal translation bridge on Windows
+on:
+  push:
+    branches: [signal-inline-windows]
+    paths: [.github/workflows/signal-translation-bridge.yml]
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Run the packaged client protocol against the Windows bridge
+        shell: pwsh
+        working-directory: signal-inline/smoke
+        run: |
+          @'
+          using System;
+          using System.Threading.Tasks;
+          namespace ChatTranslator {
+            internal class TranslationProviders {
+              internal Task<string> Translate(string text, string source, string target) {
+                if (text == "Hello" && source == "auto" && target == "zh") return Task.FromResult("你好");
+                if (text == "你好" && source == "zh" && target == "en") return Task.FromResult("Hello");
+                throw new InvalidOperationException("Unexpected translation test request");
+              }
+            }
+            internal static class BridgeSmoke {
+              private static void Main() {
+                using (var bridge = new SignalTranslationBridge(new TranslationProviders())) {
+                  bridge.Active = true;
+                  Console.WriteLine(bridge.Name);
+                  Console.ReadLine();
+                }
+              }
+            }
+          }
+          '@ | Set-Content -Encoding UTF8 BridgeSmoke.cs
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -property installationPath
+          $csc = Join-Path $install 'MSBuild\Current\Bin\Roslyn\csc.exe'
+          & $csc /nologo /platform:x64 /target:exe /out:BridgeSmoke.exe /r:System.Web.Extensions.dll /codepage:65001 SignalTranslationBridge.cs BridgeSmoke.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $lines = Get-Content ../signal-client.patch -Encoding UTF8
+          $writing = $false
+          $extract = foreach ($line in $lines) {
+            if ($line -match '^diff --git ') {
+              if ($writing) { break }
+              $writing = $line -eq 'diff --git a/app/inlineTranslation.main.ts b/app/inlineTranslation.main.ts'
+            }
+            if ($writing -and $line.StartsWith('+') -and !$line.StartsWith('+++')) { $line.Substring(1) }
+          }
+          $extract | Set-Content -Encoding UTF8 inlineTranslation.mts
+          @'
+          import assert from 'node:assert/strict';
+          import { spawn } from 'node:child_process';
+          import { createInterface } from 'node:readline';
+          import { translateInline } from './inlineTranslation.mts';
+          const server = spawn('./BridgeSmoke.exe', [], { stdio: ['pipe', 'pipe', 'inherit'] });
+          const timeout = setTimeout(() => {
+            server.kill();
+            throw new Error('Windows bridge round-trip deadline exceeded');
+          }, 12000);
+          const lines = createInterface({ input: server.stdout });
+          try {
+            const [name] = await new Promise((resolve, reject) => {
+              lines.once('line', line => resolve([line]));
+              server.once('error', reject);
+              server.once('exit', code => reject(new Error('Bridge exited: ' + code)));
+            });
+            process.env.CHATTRANSLATOR_SIGNAL_PIPE = name.trim();
+            const checks = await Promise.all([
+              translateInline({ text: 'Hello', source: 'auto', target: 'zh' }),
+              translateInline({ text: '你好', source: 'zh', target: 'en' }),
+            ]);
+            assert.deepEqual(checks, ['你好', 'Hello']);
+            assert.equal(await translateInline({ text: 'Hello', source: 'auto', target: 'zh' }), '你好');
+            console.log('PASS: incoming translation, outgoing translation and repeat request crossed the Windows named pipe');
+          } finally {
+            clearTimeout(timeout);
+            lines.close();
+            server.stdin.end();
+          }
+          '@ | Set-Content -Encoding UTF8 test-bridge.mjs
+          node test-bridge.mjs
+          exit $LASTEXITCODE

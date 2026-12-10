@@ -5,12 +5,25 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 namespace ChatTranslator
 {
-    internal sealed class TranslationProviders { }
+    internal sealed class TranslationProviders
+    {
+        internal System.Threading.Tasks.Task<string> Translate(string text, string source, string target) =>
+            System.Threading.Tasks.Task.FromResult(text == "signal 123" ? "Olá" : "Unexpected");
+    }
     internal sealed class SignalTranslationBridge : IDisposable
     {
         internal SignalTranslationBridge(TranslationProviders providers) { }
         internal string Name = "ctsignal-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         internal bool Active;
+        internal string CurrentConversation => Active ? "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" : null;
+        private string applied;
+        internal string QueueDraft(string conversation, string text)
+        {
+            if (conversation != CurrentConversation || text != "Olá") return null;
+            return applied = "test";
+        }
+        internal bool WasApplied(string id) => applied == id;
+        internal void CancelDraft(string id) { }
         public void Dispose() { }
     }
     internal static class Smoke
@@ -24,6 +37,7 @@ namespace ChatTranslator
         private static T Read<T>(SignalWorkspace view, string field) =>
             (T)typeof(SignalWorkspace).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view);
 
+        [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
         [STAThread]
         private static int Main()
         {
@@ -36,6 +50,9 @@ namespace ChatTranslator
             {
                 var phase = 0;
                 var confirmations = 0;
+                var checkedTyping = false;
+                var typingRequested = false;
+                var clicked = false;
                 var result = 1;
                 var deadline = DateTime.UtcNow.AddSeconds(58);
                 var active = view;
@@ -49,6 +66,22 @@ namespace ChatTranslator
                 };
                 timer.Tick += (_, __) =>
                 {
+                    var draft = Read<TextBox>(view, "replyDraft");
+                    var replyStatus = Read<Label>(view, "replyStatus");
+                    if (typingRequested && !checkedTyping)
+                    {
+                        if (!clicked && draft.Text == "signal 123")
+                        {
+                            Console.WriteLine("PASS: Windows keystrokes entered the native Signal composer");
+                            clicked = true;
+                            Read<Button>(view, "fillReply").PerformClick();
+                        }
+                        if (clicked && replyStatus.Text.Contains("已填进"))
+                        {
+                            checkedTyping = true;
+                            Console.WriteLine("PASS: native composer translated and received the draft acknowledgement");
+                        }
+                    }
                     var panel = Read<Panel>(active, "host");
                     var child = Read<IntPtr>(active, "child");
                     var status = Read<Label>(active, "status");
@@ -60,6 +93,21 @@ namespace ChatTranslator
                     {
                         if (++confirmations >= 3)
                         {
+                            if (!typingRequested)
+                            {
+                                typingRequested = true;
+                                draft.Focus();
+                                form.BeginInvoke((Action)(() =>
+                                {
+                                    foreach (var key in "SIGNAL 123")
+                                    {
+                                        keybd_event((byte)key, 0, 0, UIntPtr.Zero);
+                                        keybd_event((byte)key, 0, 2, UIntPtr.Zero);
+                                    }
+                                }));
+                            }
+                            if (!checkedTyping && DateTime.UtcNow <= deadline) return;
+                            if (!checkedTyping) { Console.WriteLine("FAIL: native input was not verified, draft=" + draft.Text); form.Close(); return; }
                             if (phase++ == 0)
                             {
                                 confirmations = 0;

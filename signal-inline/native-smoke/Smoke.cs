@@ -31,13 +31,17 @@ namespace ChatTranslator
             Application.EnableVisualStyles();
             using (var form = new Form { Width = 1000, Height = 690, StartPosition = FormStartPosition.CenterScreen })
             using (var view = new SignalWorkspace(new TranslationProviders(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+            using (var second = new SignalWorkspace(new TranslationProviders(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
             using (var timer = new Timer { Interval = 500 })
             {
                 var phase = 0;
                 var confirmations = 0;
                 var result = 1;
                 var deadline = DateTime.UtcNow.AddSeconds(58);
+                var active = view;
                 form.Controls.Add(view);
+                form.Controls.Add(second);
+                second.Visible = false;
                 form.Shown += (_, __) =>
                 {
                     timer.Start();
@@ -45,9 +49,9 @@ namespace ChatTranslator
                 };
                 timer.Tick += (_, __) =>
                 {
-                    var panel = Read<Panel>(view, "host");
-                    var child = Read<IntPtr>(view, "child");
-                    var status = Read<Label>(view, "status");
+                    var panel = Read<Panel>(active, "host");
+                    var child = Read<IntPtr>(active, "child");
+                    var status = Read<Label>(active, "status");
                     var center = panel.PointToScreen(new Point(panel.Width / 2, panel.Height / 2));
                     var hit = WindowFromPoint(center);
                     if (child != IntPtr.Zero && GetParent(child) == panel.Handle &&
@@ -65,9 +69,27 @@ namespace ChatTranslator
                                 form.Width -= 80;
                                 form.Height -= 35;
                             }
-                            else
+                            else if (phase == 2)
                             {
                                 Console.WriteLine("PASS: same child window stays visible after moving and resizing");
+                                confirmations = 0;
+                                view.Visible = false;
+                                active = second;
+                                second.Visible = true;
+                                second.BringToFront();
+                                _ = second.OpenIfNeeded();
+                            }
+                            else
+                            {
+                                var firstChild = Read<IntPtr>(view, "child");
+                                if (firstChild == IntPtr.Zero || firstChild == child ||
+                                    GetParent(firstChild) != Read<Panel>(view, "host").Handle)
+                                {
+                                    Console.WriteLine("FAIL: original profile child disappeared after switching");
+                                    form.Close();
+                                    return;
+                                }
+                                Console.WriteLine("PASS: a second independent Signal instance is visible and the first remains attached");
                                 result = 0;
                                 form.Close();
                             }
@@ -80,7 +102,7 @@ namespace ChatTranslator
                         form.Close();
                     }
                 };
-                form.FormClosing += (_, __) => view.CloseWorkspace();
+                form.FormClosing += (_, __) => { view.CloseWorkspace(); second.CloseWorkspace(); };
                 Application.Run(form);
                 return result;
             }

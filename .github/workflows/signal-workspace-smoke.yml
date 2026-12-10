@@ -2,7 +2,7 @@ name: Run Signal workspace on Windows
 on:
   push:
     branches: [signal-inline-windows]
-    paths: [.github/workflows/signal-workspace-smoke.yml]
+    paths: [.github/workflows/signal-workspace-smoke.yml, 'signal-inline/smoke/**']
 permissions:
   contents: read
   actions: read

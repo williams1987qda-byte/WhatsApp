@@ -1,0 +1,89 @@
+using System;
+using System.Drawing;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+namespace ChatTranslator
+{
+    internal sealed class TranslationProviders { }
+    internal sealed class SignalTranslationBridge : IDisposable
+    {
+        internal SignalTranslationBridge(TranslationProviders providers) { }
+        internal string Name = "ctsignal-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        internal bool Active;
+        public void Dispose() { }
+    }
+    internal static class Smoke
+    {
+        [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr child);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr child);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr child, uint flags);
+        [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
+        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr child, int index);
+        private static T Read<T>(SignalWorkspace view, string field) =>
+            (T)typeof(SignalWorkspace).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view);
+
+        [STAThread]
+        private static int Main()
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            Application.EnableVisualStyles();
+            using (var form = new Form { Width = 1000, Height = 690, StartPosition = FormStartPosition.CenterScreen })
+            using (var view = new SignalWorkspace(new TranslationProviders(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+            using (var timer = new Timer { Interval = 500 })
+            {
+                var phase = 0;
+                var confirmations = 0;
+                var result = 1;
+                var deadline = DateTime.UtcNow.AddSeconds(58);
+                form.Controls.Add(view);
+                form.Shown += (_, __) =>
+                {
+                    timer.Start();
+                    _ = view.OpenIfNeeded();
+                };
+                timer.Tick += (_, __) =>
+                {
+                    var panel = Read<Panel>(view, "host");
+                    var child = Read<IntPtr>(view, "child");
+                    var status = Read<Label>(view, "status");
+                    var center = panel.PointToScreen(new Point(panel.Width / 2, panel.Height / 2));
+                    var hit = WindowFromPoint(center);
+                    if (child != IntPtr.Zero && GetParent(child) == panel.Handle &&
+                        (GetWindowLong(child, -16) & 0x40000000) != 0 &&
+                        IsWindowVisible(child) && (hit == child || IsChild(child, hit)))
+                    {
+                        if (++confirmations >= 3)
+                        {
+                            if (phase++ == 0)
+                            {
+                                confirmations = 0;
+                                Console.WriteLine("PASS: visible Signal window is a true Win32 child of the workspace");
+                                form.Left += 70;
+                                form.Top += 45;
+                                form.Width -= 80;
+                                form.Height -= 35;
+                            }
+                            else
+                            {
+                                Console.WriteLine("PASS: same child window stays visible after moving and resizing");
+                                result = 0;
+                                form.Close();
+                            }
+                        }
+                    }
+                    else confirmations = 0;
+                    if (DateTime.UtcNow > deadline)
+                    {
+                        Console.WriteLine("FAIL: " + status.Text + " child=" + child);
+                        form.Close();
+                    }
+                };
+                form.FormClosing += (_, __) => view.CloseWorkspace();
+                Application.Run(form);
+                return result;
+            }
+        }
+    }
+}

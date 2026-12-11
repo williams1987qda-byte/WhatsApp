@@ -21,6 +21,7 @@ namespace ChatTranslator
         private Process process;
         private IntPtr child;
         private bool opening;
+        private Size fittedSize;
         public SignalWorkspace(TranslationProviders providers, string profileId = null)
         {
             this.profileId = profileId;
@@ -102,6 +103,7 @@ namespace ChatTranslator
                         GetWindowThreadProcessId(window, out var pid);
                         if (pid != (uint)process.Id || GetParent(window) != panel) return true;
                         child = window;
+                        fittedSize = Size.Empty;
                         return false;
                     }, IntPtr.Zero);
                     if (child != IntPtr.Zero)
@@ -130,8 +132,9 @@ namespace ChatTranslator
 
         private void FitWindow()
         {
-            if (!IsWindow(child)) return;
-            SetWindowPos(child, IntPtr.Zero, 0, 0, host.ClientSize.Width, host.ClientSize.Height, 0x4014);
+            var size = host.ClientSize;
+            if (!Visible || !IsWindow(child) || size == fittedSize || size.Width == 0 || size.Height == 0) return;
+            if (SetWindowPos(child, IntPtr.Zero, 0, 0, size.Width, size.Height, 0x4014)) fittedSize = size;
         }
 
         internal void CloseWorkspace()

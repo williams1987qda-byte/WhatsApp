@@ -1,5 +1,5 @@
 diff --git a/app/main.main.ts b/app/main.main.ts
-index e8cfc1d..7cfc7fd 100644
+index e8cfc1d..49e1478 100644
 --- a/app/main.main.ts
 +++ b/app/main.main.ts
 @@ -1,6 +1,8 @@
@@ -27,15 +27,51 @@ index e8cfc1d..7cfc7fd 100644
  let mainWindowCreated = false;
  let loadingWindow: BrowserWindow | undefined;
  
-@@ -782,7 +793,47 @@ async function createWindow() {
+@@ -262,6 +273,16 @@ function showWindow() {
+   }
+ }
+ 
++const workspaceHandle = process.env.CHATTRANSLATOR_HOST_HWND;
++const workspacePid = Number(process.env.CHATTRANSLATOR_HOST_PID);
++const isHosted = OS.isWindows() && workspaceHandle !== undefined &&
++  /^[a-fA-F0-9]{1,16}$/.test(workspaceHandle) && Number.isInteger(workspacePid) &&
++  workspacePid > 0 && workspacePid <= 0xffffffff;
++
++if (OS.isWindows() && !isHosted && !isTestEnvironment(getEnvironment())) {
++  app.exit(74);
++}
++
+ log.info('making app single instance');
+ const gotLock = app.requestSingleInstanceLock();
+ if (!gotLock) {
+@@ -271,12 +292,12 @@ if (!gotLock) {
+   app.on('second-instance', (_e: Electron.Event, argv: Array<string>) => {
+     // Workaround to let AllowSetForegroundWindow succeed.
+     // See https://www.npmjs.com/package/@signalapp/windows-dummy-keystroke for a full explanation of why this is needed.
+-    if (OS.isWindows()) {
++    if (OS.isWindows() && !isHosted) {
+       sendDummyKeystroke();
+     }
+ 
+     // Someone tried to run a second instance, we should focus our window
+-    if (mainWindow) {
++    if (mainWindow && !isHosted) {
+       if (mainWindow.isMinimized()) {
+         mainWindow.restore();
+       }
+@@ -715,7 +736,7 @@ async function createWindow() {
+     isTestEnvironment(getEnvironment()) ||
+     systemTraySetting === SystemTraySetting.MinimizeToAndStartInSystemTray;
+ 
+-  const shouldShowWindow = !startInTray;
++  const shouldShowWindow = isHosted || !startInTray;
+ 
+   const windowOptions: Electron.BrowserWindowConstructorOptions = {
+     show: false,
+@@ -782,7 +803,49 @@ async function createWindow() {
    log.info('Initializing BrowserWindow config:', windowOptions);
  
    // Create the browser window.
-+  const workspaceHandle = process.env.CHATTRANSLATOR_HOST_HWND;
-+  const workspacePid = Number(process.env.CHATTRANSLATOR_HOST_PID);
-+  const isHosted = OS.isWindows() && workspaceHandle &&
-+    /^[a-fA-F0-9]{1,16}$/.test(workspaceHandle) && Number.isInteger(workspacePid) &&
-+    workspacePid > 0 && workspacePid <= 0xffffffff;
 +  if (isHosted) {
 +    windowOptions.frame = false;
 +    windowOptions.skipTaskbar = true;
@@ -69,13 +105,59 @@ index e8cfc1d..7cfc7fd 100644
 +      });
 +    };
 +    hostedWindow.hookWindowMessage(0x0007, focusHostedContents); // WM_SETFOCUS
-+    hostedWindow.hookWindowMessage(0x0021, focusHostedContents); // WM_MOUSEACTIVATE
-+    hostedWindow.on('focus', focusHostedContents);
++    const hostWatch = setInterval(() => {
++      try {
++        process.kill(workspacePid, 0);
++      } catch {
++        app.exit(0);
++      }
++    }, 1500);
++    hostWatch.unref();
++    hostedWindow.once('closed', () => clearInterval(hostWatch));
 +  }
  
    mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
      log.error(Errors.toLogFormat(error));
-@@ -2473,7 +2524,7 @@ app.on('ready', async () => {
+@@ -803,10 +866,10 @@ async function createWindow() {
+     getResolvedMessagesLocale().i18n,
+     log
+   );
+-  if (!startInTray && windowConfig && windowConfig.maximized) {
++  if (!isHosted && !startInTray && windowConfig && windowConfig.maximized) {
+     mainWindow.maximize();
+   }
+-  if (!startInTray && windowConfig && windowConfig.fullscreen) {
++  if (!isHosted && !startInTray && windowConfig && windowConfig.fullscreen) {
+     mainWindow.setFullScreen(true);
+   }
+   if (systemTrayService) {
+@@ -920,14 +983,14 @@ async function createWindow() {
+     // which includes shutdown, clicking X on MacOS or closing to tray.
+     let shouldClose = true;
+     try {
+-      shouldClose = await maybeRequestCloseConfirmation();
++      if (!isHosted) shouldClose = await maybeRequestCloseConfirmation();
+     } catch (error) {
+       log.warn(
+         'Error while requesting close confirmation.',
+         Errors.toLogFormat(error)
+       );
+     }
+-    if (!shouldClose) {
++    if (!shouldClose && !isHosted) {
+       updater.onRestartCanceled();
+       return;
+     }
+@@ -938,7 +1001,7 @@ async function createWindow() {
+     // On Mac, or on other platforms when the tray icon is in use, the window
+     // should be only hidden, not closed, when the user clicks the close button
+     const shouldOnlyHide =
+-      !windowState.shouldQuit() && (usingTrayIcon || OS.isMacOS());
++      !isHosted && !windowState.shouldQuit() && (usingTrayIcon || OS.isMacOS());
+ 
+     // Leaving fullscreen below must not overwrite the saved fullscreen state
+     if (!shouldOnlyHide) {
+@@ -2473,7 +2536,7 @@ app.on('ready', async () => {
          if (!loadingWindow) {
            return;
          }
@@ -84,6 +166,29 @@ index e8cfc1d..7cfc7fd 100644
          // Wait for sql initialization to complete, but ignore errors
          await sqlInitPromise;
          loadingWindow.destroy();
+@@ -2550,13 +2613,15 @@ app.on('ready', async () => {
+ 
+   setupMenu();
+ 
+-  systemTrayService = new SystemTrayService({
+-    i18n: getResolvedMessagesLocale().i18n,
+-  });
+-  systemTrayService.setMainWindow(mainWindow);
+-  systemTrayService.setEnabled(
+-    shouldMinimizeToSystemTray(await systemTraySettingCache.get())
+-  );
++  if (!isHosted) {
++    systemTrayService = new SystemTrayService({
++      i18n: getResolvedMessagesLocale().i18n,
++    });
++    systemTrayService.setMainWindow(mainWindow);
++    systemTrayService.setEnabled(
++      shouldMinimizeToSystemTray(await systemTraySettingCache.get())
++    );
++  }
+ 
+   await ensureFilePermissions([
+     'config.json',
 diff --git a/app/user_config.main.ts b/app/user_config.main.ts
 index 133768a57..bcf328dba 100644
 --- a/app/user_config.main.ts
@@ -311,7 +416,7 @@ index eced054b7..489809df5 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..3b8d8f9 100644
+index a7a8921..e808db4 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -342,18 +447,19 @@ index a7a8921..3b8d8f9 100644
      disabled,
      draftBodyRanges,
      draftEditMessage,
-@@ -244,6 +251,10 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -244,6 +251,11 @@ export function CompositionInput(props: Props): ReactElement {
    const inputContainerRef = useRef<HTMLDivElement>(null);
    const quillRef = useRef<Quill>(undefined);
  
 +  const replyInputRef = useRef<HTMLTextAreaElement>(null);
++  const replyComposing = useRef(false);
 +  const [preparedReply, setPreparedReply] = useState('');
 +  const replyDrafts = useRef(new Map<string, string>());
 +
    const propsRef = useRef<Props>(props);
    const canSendRef = useRef<boolean>(false);
    const memberRepositoryRef = useRef<MemberRepository>(new MemberRepository());
-@@ -383,12 +394,12 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -383,12 +395,12 @@ export function CompositionInput(props: Props): ReactElement {
      const quill = quillRef.current;
  
      if (quill === undefined) {
@@ -368,7 +474,7 @@ index a7a8921..3b8d8f9 100644
      }
  
      const { text, bodyRanges } = getTextAndRanges();
-@@ -401,8 +412,15 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -401,8 +413,15 @@ export function CompositionInput(props: Props): ReactElement {
  
      if (!didSend) {
        canSendRef.current = true;
@@ -385,7 +491,18 @@ index a7a8921..3b8d8f9 100644
  
    const hasFocus = useCallback(() => {
      return quillRef.current?.hasFocus() ?? false;
-@@ -739,7 +757,7 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -410,7 +429,9 @@ export function CompositionInput(props: Props): ReactElement {
+ 
+   useImperativeHandle(inputApi, () => {
+     return {
+-      focus,
++      focus: () => {
++        if (document.activeElement !== replyInputRef.current) focus();
++      },
+       hasFocus,
+       insertEmoji,
+       setContents,
+@@ -739,7 +760,7 @@ export function CompositionInput(props: Props): ReactElement {
      }
  
      quill.enable(!disabled);
@@ -394,7 +511,7 @@ index a7a8921..3b8d8f9 100644
    }, [disabled]);
  
    useEffect(() => {
-@@ -1031,6 +1049,125 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1031,6 +1052,125 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -520,7 +637,7 @@ index a7a8921..3b8d8f9 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1246,90 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1249,94 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -540,10 +657,14 @@ index a7a8921..3b8d8f9 100644
 +              rows={2}
 +              style={{ width: '100%', resize: 'vertical', padding: '6px 8px' }}
 +              onChange={event => changeReplyText(event.target.value)}
++              onCompositionStart={() => { replyComposing.current = true; }}
++              onCompositionEnd={() => { replyComposing.current = false; }}
++              onBlur={() => { replyComposing.current = false; }}
 +              onKeyDown={event => {
-+                if (event.key !== 'Enter') return;
++                if (event.key === 'Tab' || event.key === 'Escape') return;
 +                event.stopPropagation();
-+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
++                if (event.key !== 'Enter' || replyComposing.current ||
++                    event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
 +                if (event.shiftKey && !event.ctrlKey) return;
 +                event.preventDefault();
 +                if (event.ctrlKey) {
@@ -765,10 +886,10 @@ index 000000000..24f74f967
 +}
 diff --git a/ts/components/InlineTranslation.dom.tsx b/ts/components/InlineTranslation.dom.tsx
 new file mode 100644
-index 000000000..2ce8fee4e
+index 0000000..e393509
 --- /dev/null
 +++ b/ts/components/InlineTranslation.dom.tsx
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,142 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { useEffect, useRef, useState } from 'react';
 +
@@ -805,6 +926,22 @@ index 000000000..2ce8fee4e
 +
 +const allowed = new Map<string, Promise<string>>();
 +let active = 0;
++const queue = new Set<() => void>();
++let scheduled = false;
++
++function scheduleQueue() {
++  if (scheduled || active >= 2 || queue.size === 0) return;
++  scheduled = true;
++  setTimeout(() => {
++    scheduled = false;
++    while (active < 2 && queue.size > 0) {
++      const next = queue.values().next().value;
++      if (!next) return;
++      queue.delete(next);
++      next();
++    }
++  }, 120);
++}
 +
 +export function InlineTranslation({ text }: { text: string }) {
 +  const enabled = useInlineAutoTranslation();
@@ -836,16 +973,13 @@ index 000000000..2ce8fee4e
 +    }
 +    setFailed(false);
 +    let disposed = false;
-+    const timer = setInterval(() => {
-+      if (!allowed.has(text) && active >= 3) {
-+        return;
-+      }
-+      clearInterval(timer);
++    const start = () => {
 +      let pending = allowed.get(text);
 +      if (!pending) {
 +        active += 1;
 +        pending = translate(text, 'auto', 'zh').finally(() => {
 +          active -= 1;
++          scheduleQueue();
 +        });
 +        if (allowed.size >= 250) {
 +          const oldest = allowed.keys().next();
@@ -866,10 +1000,12 @@ index 000000000..2ce8fee4e
 +          if (!disposed) setFailed(true);
 +        }
 +      );
-+    }, 350);
++    };
++    queue.add(start);
++    scheduleQueue();
 +    return () => {
 +      disposed = true;
-+      clearInterval(timer);
++      queue.delete(start);
 +    };
 +  }, [attempt, enabled, text, visible]);
 +  return (

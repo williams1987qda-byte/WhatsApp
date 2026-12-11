@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -29,6 +30,17 @@ namespace ChatTranslator
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             Application.EnableVisualStyles();
+            var standaloneStart = new ProcessStartInfo(
+                System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SignalInline", "ChatTranslatorSignal.exe"))
+            { UseShellExecute = false, CreateNoWindow = true };
+            standaloneStart.EnvironmentVariables.Remove("CHATTRANSLATOR_HOST_HWND");
+            standaloneStart.EnvironmentVariables.Remove("CHATTRANSLATOR_HOST_PID");
+            using (var standalone = Process.Start(standaloneStart))
+            {
+                if (!standalone.WaitForExit(12000)) { standalone.Kill(); Console.WriteLine("FAIL: standalone Signal kept running"); return 1; }
+                if (standalone.ExitCode != 74) { Console.WriteLine("FAIL: standalone exit code " + standalone.ExitCode); return 1; }
+                Console.WriteLine("PASS: bundled Signal cannot run as an independent Windows app");
+            }
             using (var form = new Form { Width = 1000, Height = 690, StartPosition = FormStartPosition.CenterScreen })
             using (var view = new SignalWorkspace(new TranslationProviders(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
             using (var second = new SignalWorkspace(new TranslationProviders(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
@@ -49,6 +61,16 @@ namespace ChatTranslator
                 };
                 timer.Tick += (_, __) =>
                 {
+                    if (phase == 3)
+                    {
+                        if (IsWindowVisible(Read<IntPtr>(active, "child"))) { Console.WriteLine("FAIL: Signal remains visible while Translator is hidden"); form.Close(); return; }
+                        Console.WriteLine("PASS: hiding Translator hides Signal");
+                        form.Show();
+                        form.Activate();
+                        phase = 4;
+                        confirmations = 0;
+                        return;
+                    }
                     var panel = Read<Panel>(active, "host");
                     var child = Read<IntPtr>(active, "child");
                     var status = Read<Label>(active, "status");
@@ -72,6 +94,12 @@ namespace ChatTranslator
                             else if (phase == 2)
                             {
                                 Console.WriteLine("PASS: same child window stays visible after moving and resizing");
+                                form.Hide();
+                                phase = 3;
+                            }
+                            else if (phase == 5)
+                            {
+                                Console.WriteLine("PASS: the same Signal child reappears with Translator");
                                 confirmations = 0;
                                 view.Visible = false;
                                 active = second;
@@ -83,7 +111,7 @@ namespace ChatTranslator
                             {
                                 var firstChild = Read<IntPtr>(view, "child");
                                 if (firstChild == IntPtr.Zero || firstChild == child ||
-                                    GetParent(firstChild) != Read<Panel>(view, "host").Handle)
+                                    IsWindowVisible(firstChild) || GetParent(firstChild) != Read<Panel>(view, "host").Handle)
                                 {
                                     Console.WriteLine("FAIL: original profile child disappeared after switching");
                                     form.Close();

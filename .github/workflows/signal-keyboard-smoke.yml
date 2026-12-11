@@ -53,6 +53,7 @@ jobs:
           const path = require('node:path');
           app.setPath('userData', path.join(__dirname, 'isolated-keyboard-test'));
           app.whenReady().then(async () => {
+            fs.appendFileSync('focus-stage.txt', 'Electron ready\n');
             const native = require(process.env.FOCUS_TEST_ADDON);
             const window = new BrowserWindow({ show: false, frame: false, skipTaskbar: true,
               webPreferences: { preload: path.join(__dirname, 'focus-preload.cjs') } });
@@ -81,7 +82,7 @@ jobs:
               '<textarea style="position:fixed;inset:15px;width:75vw;height:70vh" aria-label="Translation reply"></textarea>'));
             window.show();
             fs.writeFileSync('focus-ready.txt', 'ready');
-          });
+          }).catch(error => { console.error(error.stack); app.exit(75); });
           '@ | Set-Content -Encoding UTF8 focus-main.cjs
           @'
           const { ipcRenderer } = require('electron');
@@ -115,11 +116,18 @@ jobs:
                 form.Shown += (_, __) => {
                   var start = new ProcessStartInfo(Path.GetFullPath(@"node_modules\electron\dist\electron.exe"), "focus-main.cjs")
                     { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
+                  start.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
+                  start.RedirectStandardError = true;
+                  start.RedirectStandardOutput = true;
                   start.EnvironmentVariables["CHATTRANSLATOR_HOST_HWND"] = panel.Handle.ToInt64().ToString("X");
                   using (var self = Process.GetCurrentProcess()) start.EnvironmentVariables["CHATTRANSLATOR_HOST_PID"] = self.Id.ToString();
                   Console.WriteLine("Launching keyboard fixture");
                   Console.Out.Flush();
                   browser = Process.Start(start);
+                  browser.ErrorDataReceived += (sender, args) => { if (args.Data != null) Console.Error.WriteLine(args.Data); };
+                  browser.OutputDataReceived += (sender, args) => { if (args.Data != null) Console.WriteLine(args.Data); };
+                  browser.BeginErrorReadLine();
+                  browser.BeginOutputReadLine();
                   timer.Start();
                 };
                 timer.Tick += (_, __) => {

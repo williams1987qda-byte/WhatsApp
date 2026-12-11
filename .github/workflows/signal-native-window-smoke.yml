@@ -17,14 +17,14 @@ jobs:
       - name: Wait for the native client build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run watch 48679043885 --repo ${{ github.repository }} --exit-status --interval 10
+        run: gh run watch 48706520332 --repo ${{ github.repository }} --exit-status --interval 10
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '48679043885'
+          run-id: '48706520332'
           name: signal-inline-windows-x64
           path: signal-inline/native-smoke/SignalInline
-      - name: Verify actual Windows child, move, resize and account switch
+      - name: Verify hosted-only startup, window resize, visibility and account switch
         shell: pwsh
         working-directory: signal-inline/native-smoke
         run: |

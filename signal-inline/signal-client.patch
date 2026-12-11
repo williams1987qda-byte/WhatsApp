@@ -1,5 +1,5 @@
 diff --git a/app/main.main.ts b/app/main.main.ts
-index e8cfc1dfd..9bca6a791 100644
+index e8cfc1d..7cfc7fd 100644
 --- a/app/main.main.ts
 +++ b/app/main.main.ts
 @@ -1,6 +1,8 @@
@@ -33,7 +33,7 @@ index e8cfc1dfd..9bca6a791 100644
  let mainWindowCreated = false;
  let loadingWindow: BrowserWindow | undefined;
  
-@@ -782,7 +799,42 @@ async function createWindow() {
+@@ -782,7 +799,47 @@ async function createWindow() {
    log.info('Initializing BrowserWindow config:', windowOptions);
  
    // Create the browser window.
@@ -61,10 +61,15 @@ index e8cfc1dfd..9bca6a791 100644
 +
 +  if (isHosted) {
 +    const hostedWindow = mainWindow;
++    let focusScheduled = false;
 +    const focusHostedContents = () => {
++      if (focusScheduled) return;
++      focusScheduled = true;
 +      setImmediate(() => {
++        focusScheduled = false;
 +        if (!hostedWindow.isDestroyed() && hostedWindow.isVisible() &&
-+            !hostedWindow.webContents.isDestroyed()) {
++            !hostedWindow.webContents.isDestroyed() &&
++            !hostedWindow.webContents.isFocused()) {
 +          hostedWindow.webContents.focus();
 +        }
 +      });
@@ -76,7 +81,7 @@ index e8cfc1dfd..9bca6a791 100644
  
    mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
      log.error(Errors.toLogFormat(error));
-@@ -2473,7 +2525,7 @@ app.on('ready', async () => {
+@@ -2473,7 +2530,7 @@ app.on('ready', async () => {
          if (!loadingWindow) {
            return;
          }
@@ -312,7 +317,7 @@ index eced054b7..489809df5 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..5267e88 100644
+index a7a8921..7a42dfb 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -347,7 +352,7 @@ index a7a8921..5267e88 100644
    const inputContainerRef = useRef<HTMLDivElement>(null);
    const quillRef = useRef<Quill>(undefined);
  
-+  const [replyText, setReplyText] = useState('');
++  const replyInputRef = useRef<HTMLTextAreaElement>(null);
 +  const [preparedReply, setPreparedReply] = useState('');
 +  const replyDrafts = useRef(new Map<string, string>());
 +
@@ -374,19 +379,28 @@ index a7a8921..5267e88 100644
      if (!didSend) {
        canSendRef.current = true;
 +      return false;
-     }
--  }, [onSubmit]);
++    }
 +    if (preparedReply && text.trim() === preparedReply && conversationId) {
 +      replyDrafts.current.delete(conversationId);
-+      setReplyText('');
++      if (replyInputRef.current) replyInputRef.current.value = '';
 +      setPreparedReply('');
-+    }
+     }
+-  }, [onSubmit]);
 +    return true;
 +  }, [conversationId, onSubmit, preparedReply]);
  
    const hasFocus = useCallback(() => {
      return quillRef.current?.hasFocus() ?? false;
-@@ -1031,6 +1049,108 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -739,7 +757,7 @@ export function CompositionInput(props: Props): ReactElement {
+     }
+ 
+     quill.enable(!disabled);
+-    quill.focus();
++    if (!disabled && document.activeElement !== replyInputRef.current) quill.focus();
+   }, [disabled]);
+ 
+   useEffect(() => {
+@@ -1031,6 +1049,125 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -398,14 +412,13 @@ index a7a8921..5267e88 100644
 +  const languageConversation = captionTranslationConversationId ?? conversationId;
 +  const languagePreference = languageConversation ? `chat-translator:reply:${languageConversation}` : '';
 +  const translatesCaption = Boolean(captionTranslationConversationId);
-+  const translatesReply = Boolean(conversationId) && !translatesCaption && isActive;
++  const translatesReply = Boolean(conversationId) && !translatesCaption;
 +  const defaultLanguage = languagePreference ? localStorage.getItem(languagePreference) : null;
 +  const [translationLanguage, setTranslationLanguage] = useState(defaultLanguage ?? 'en');
 +  const [translationStatus, setTranslationStatus] = useState('');
 +  const pendingReply = useRef<symbol | null>(null);
 +  useEffect(() => {
 +    pendingReply.current = null;
-+    setReplyText(conversationId ? replyDrafts.current.get(conversationId) ?? '' : '');
 +    setPreparedReply('');
 +    setTranslationStatus('');
 +    return () => { pendingReply.current = null; };
@@ -419,13 +432,23 @@ index a7a8921..5267e88 100644
 +    if (text) replyDrafts.current.set(conversationId, text);
 +    else replyDrafts.current.delete(conversationId);
 +    pendingReply.current = null;
-+    setReplyText(text);
-+    setPreparedReply('');
-+    setTranslationStatus('');
++    if (preparedReply) setPreparedReply('');
++    if (translationStatus) setTranslationStatus('');
++  };
++
++  const keepReplyFocus = (action: () => void) => {
++    const input = replyInputRef.current;
++    const active = document.activeElement;
++    const ownFocus = input && (active === input ||
++      input.parentElement?.contains(active));
++    action();
++    if (ownFocus && input.isConnected && document.activeElement !== input) {
++      input.focus({ preventScroll: true });
++    }
 +  };
 +
 +  const putReplyInEditor = (translation: string) => {
-+    setContents(translation);
++    keepReplyFocus(() => setContents(translation));
 +    setPreparedReply(translation);
 +    setTranslationStatus('再按回车发送译文');
 +  };
@@ -437,13 +460,14 @@ index a7a8921..5267e88 100644
 +      setTranslationStatus('翻译连接尚未就绪，请从翻译器打开 Signal');
 +      return;
 +    }
-+    const parts = getTextAndRanges();
-+    const text = (translatesCaption ? parts.text : replyText).trim();
++    const parts = translatesCaption ? getTextAndRanges() : undefined;
++    const source = replyInputRef.current?.value ?? '';
++    const text = (parts?.text ?? source).trim();
 +    if (!text || text.length > 4000) {
 +      setTranslationStatus('请输入 4000 字以内的原文');
 +      return;
 +    }
-+    if (translatesCaption && parts.bodyRanges.length) {
++    if (parts?.bodyRanges.length) {
 +      setTranslationStatus('请先移除配文中的特殊格式再翻译');
 +      return;
 +    }
@@ -459,7 +483,8 @@ index a7a8921..5267e88 100644
 +      if (pendingReply.current !== request ||
 +          latestConversation.current !== conversationId ||
 +          quillRef.current !== editor || propsRef.current.disabled ||
-+          propsRef.current.draftEditMessage || propsRef.current.isViewOnceActive) return;
++          propsRef.current.draftEditMessage || propsRef.current.isViewOnceActive ||
++          (!translatesCaption && replyInputRef.current?.value !== source)) return;
 +      if (!translation) throw new Error('Empty translation');
 +      if (editor.getContents().diff(snapshot).ops.length !== 0 ||
 +          (!translatesCaption && editor.getLength() > 1)) {
@@ -485,21 +510,27 @@ index a7a8921..5267e88 100644
 +  const replyReadyToSend = Boolean(preparedReply) &&
 +    getTextAndRanges().text.trim() === preparedReply;
 +  const activateReply = () => {
++    if (disabled || (!isActive && translatesReply)) {
++      setTranslationStatus('Signal 正在处理消息，仍可继续输入');
++      return;
++    }
 +    if (!replyReadyToSend || !translatesReply) {
 +      void translateReply();
 +      return;
 +    }
-+    if (!submit()) setTranslationStatus('Signal 暂时无法发送，译文已保留');
-+    else setTranslationStatus('');
++    keepReplyFocus(() => {
++      if (!submit()) setTranslationStatus('Signal 暂时无法发送，译文已保留');
++      else setTranslationStatus('');
++    });
 +  };
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1229,79 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1246,81 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
-+      {isInputEnabled && !draftEditMessage && (conversationId || translatesCaption) && (
++      {!isViewOnceActive && !draftEditMessage && (translatesReply || (isInputEnabled && translatesCaption)) && (
 +        <div
 +          style={{ borderTop: '1px solid var(--color-gray-25, #ddd)', padding: '6px 8px' }}
 +          onMouseDown={event => event.stopPropagation()}
@@ -508,15 +539,17 @@ index a7a8921..5267e88 100644
 +            <textarea
 +              aria-label="翻译原文"
 +              placeholder="输入原文，回车翻译，再按回车发送。Ctrl+Enter 换行"
-+              value={replyText}
++              key={conversationId}
++              ref={replyInputRef}
++              defaultValue={conversationId ? replyDrafts.current.get(conversationId) ?? '' : ''}
 +              maxLength={4000}
 +              rows={2}
 +              style={{ width: '100%', resize: 'vertical', padding: '6px 8px' }}
 +              onChange={event => changeReplyText(event.target.value)}
 +              onKeyDown={event => {
-+                if (event.key !== 'Enter' || event.nativeEvent.isComposing ||
-+                    event.nativeEvent.keyCode === 229) return;
++                if (event.key !== 'Enter') return;
 +                event.stopPropagation();
++                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
 +                if (event.ctrlKey || event.shiftKey) return;
 +                event.preventDefault();
 +                if (!event.repeat) activateReply();

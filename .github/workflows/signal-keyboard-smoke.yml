@@ -56,16 +56,24 @@ jobs:
             const native = require(process.env.FOCUS_TEST_ADDON);
             const window = new BrowserWindow({ show: false, frame: false, skipTaskbar: true,
               webPreferences: { preload: path.join(__dirname, 'focus-preload.cjs') } });
+            fs.appendFileSync('focus-stage.txt', 'Docking window\n');
             const status = native.dockDesktopWindow(window.getNativeWindowHandle(),
               BigInt('0x' + process.env.CHATTRANSLATOR_HOST_HWND), Number(process.env.CHATTRANSLATOR_HOST_PID));
+            fs.appendFileSync('focus-stage.txt', 'Docking returned ' + status + '\n');
             if (status) { fs.writeFileSync('focus-error.txt', String(status)); app.exit(74); return; }
-            const focusHostedContents = () => setImmediate(() => {
-              if (!window.isDestroyed() && window.isVisible() && !window.webContents.isDestroyed())
-                window.webContents.focus();
-            });
+            let focusScheduled = false;
+            const focusHostedContents = () => {
+              if (focusScheduled) return;
+              focusScheduled = true;
+              setImmediate(() => {
+                focusScheduled = false;
+                if (!window.isDestroyed() && window.isVisible() &&
+                    !window.webContents.isDestroyed() && !window.webContents.isFocused()) {
+                  window.webContents.focus();
+                }
+              });
+            };
             window.hookWindowMessage(0x0007, focusHostedContents);
-            window.hookWindowMessage(0x0021, focusHostedContents);
-            window.on('focus', focusHostedContents);
             ipcMain.on('keyboard-probe', (event, value) => {
               if (event.sender === window.webContents) fs.writeFileSync('focus-result.txt', value);
             });
@@ -109,6 +117,8 @@ jobs:
                     { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
                   start.EnvironmentVariables["CHATTRANSLATOR_HOST_HWND"] = panel.Handle.ToInt64().ToString("X");
                   using (var self = Process.GetCurrentProcess()) start.EnvironmentVariables["CHATTRANSLATOR_HOST_PID"] = self.Id.ToString();
+                  Console.WriteLine("Launching keyboard fixture");
+                  Console.Out.Flush();
                   browser = Process.Start(start);
                   timer.Start();
                 };
@@ -160,6 +170,6 @@ jobs:
           & $csc /nologo /platform:x64 /target:exe /out:FocusSmoke.exe /win32manifest:smoke.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /codepage:65001 FocusSmoke.cs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $test = Start-Process .\FocusSmoke.exe -PassThru -NoNewWindow -RedirectStandardOutput focus-probe.log -RedirectStandardError focus-error.log
-          if (!$test.WaitForExit(65000)) { Stop-Process -Id $test.Id -Force; Get-Content focus-probe.log,focus-error.log; throw 'Keyboard probe exceeded its deadline' }
+          if (!$test.WaitForExit(65000)) { Stop-Process -Id $test.Id -Force; Get-Content focus-probe.log,focus-error.log,focus-stage.txt -ErrorAction SilentlyContinue; throw 'Keyboard probe exceeded its deadline' }
           Get-Content focus-probe.log,focus-error.log
           exit $test.ExitCode

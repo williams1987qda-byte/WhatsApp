@@ -317,7 +317,7 @@ index eced054b7..489809df5 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..7a42dfb 100644
+index a7a8921..3b8d8f9 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -526,7 +526,7 @@ index a7a8921..7a42dfb 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1246,81 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1246,90 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -550,9 +550,18 @@ index a7a8921..7a42dfb 100644
 +                if (event.key !== 'Enter') return;
 +                event.stopPropagation();
 +                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-+                if (event.ctrlKey || event.shiftKey) return;
++                if (event.shiftKey && !event.ctrlKey) return;
 +                event.preventDefault();
-+                if (!event.repeat) activateReply();
++                if (event.ctrlKey) {
++                  const input = event.currentTarget;
++                  const { selectionStart, selectionEnd } = input;
++                  if (input.value.length - (selectionEnd - selectionStart) < input.maxLength) {
++                    input.setRangeText('\n', selectionStart, selectionEnd, 'end');
++                    changeReplyText(input.value);
++                  }
++                  return;
++                }
++                if (!event.repeat && !event.altKey && !event.metaKey) activateReply();
 +              }}
 +            />
 +          )}

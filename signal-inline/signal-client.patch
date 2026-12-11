@@ -574,7 +574,7 @@ index a7a8921..e808db4 100644
 +    const parts = translatesCaption ? getTextAndRanges() : undefined;
 +    const source = replyInputRef.current?.value ?? '';
 +    const text = (parts?.text ?? source).trim();
-+    if (!text || text.length > 4000) {
++    if (!text || Array.from(text).length > 4000) {
 +      setTranslationStatus('请输入 4000 字以内的原文');
 +      return;
 +    }
@@ -610,9 +610,9 @@ index a7a8921..e808db4 100644
 +      } else {
 +        putReplyInEditor(translation);
 +      }
-+    } catch {
++    } catch (error) {
 +      if (pendingReply.current === request)
-+        setTranslationStatus('翻译失败，请检查「设置 → 翻译接口」');
++        setTranslationStatus(error instanceof Error ? error.message : '翻译服务暂时不可用');
 +    } finally {
 +      if (pendingReply.current === request) pendingReply.current = null;
 +    }
@@ -637,7 +637,7 @@ index a7a8921..e808db4 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1249,94 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1249,122 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -653,7 +653,7 @@ index a7a8921..e808db4 100644
 +              key={conversationId}
 +              ref={replyInputRef}
 +              defaultValue={conversationId ? replyDrafts.current.get(conversationId) ?? '' : ''}
-+              maxLength={4000}
++              maxLength={8000}
 +              rows={2}
 +              style={{ width: '100%', resize: 'vertical', padding: '6px 8px' }}
 +              onChange={event => changeReplyText(event.target.value)}
@@ -710,12 +710,40 @@ index a7a8921..e808db4 100644
 +              setTranslationLanguage(nextLanguage);
 +            }}
 +          >
++            <option value="zh">简体中文</option>
++            <option value="zh-Hant">繁體中文</option>
++            <option value="zh-TW">台灣繁體中文</option>
++            <option value="zh-HK">香港繁體中文</option>
 +            <option value="en">英语</option>
++            <option value="en-US">美国英语</option>
++            <option value="en-GB">英国英语</option>
 +            <option value="pt">葡萄牙语</option>
++            <option value="pt-BR">巴西葡萄牙语</option>
++            <option value="pt-PT">欧洲葡萄牙语</option>
 +            <option value="es">西班牙语</option>
++            <option value="es-MX">墨西哥西班牙语</option>
++            <option value="es-ES">欧洲西班牙语</option>
++            <option value="es-419">拉美西班牙语</option>
 +            <option value="fr">法语</option>
++            <option value="fr-CA">加拿大法语</option>
++            <option value="he">希伯来语</option>
 +            <option value="de">德语</option>
++            <option value="it">意大利语</option>
++            <option value="hi">印地语</option>
 +            <option value="ja">日语</option>
++            <option value="ko">韩语</option>
++            <option value="ru">俄语</option>
++            <option value="ar">阿拉伯语</option>
++            <option value="tr">土耳其语</option>
++            <option value="vi">越南语</option>
++            <option value="th">泰语</option>
++            <option value="id">印尼语</option>
++            <option value="nl">荷兰语</option>
++            <option value="pl">波兰语</option>
++            <option value="uk">乌克兰语</option>
++            <option value="tl">菲律宾语</option>
++            <option value="ms">马来语</option>
++            <option value="ne">尼泊尔语</option>
 +          </select>
 +          <button
 +            type="button"
@@ -817,7 +845,7 @@ new file mode 100644
 index 000000000..24f74f967
 --- /dev/null
 +++ b/app/inlineTranslation.main.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,67 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { createConnection } from 'node:net';
 +
@@ -829,15 +857,16 @@ index 000000000..24f74f967
 +  if (
 +    typeof text !== 'string' ||
 +    !text.trim() ||
-+    text.length > 4000 ||
++    Array.from(text).length > 4000 ||
 +    typeof source !== 'string' ||
 +    !['auto', 'zh'].includes(source) ||
 +    typeof target !== 'string' ||
-+    !/^[a-z]{2,3}$/.test(target)
++    !/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/i.test(target)
 +  ) {
 +    return Promise.reject(new Error('Invalid translation request'));
 +  }
 +  return pipeRequest({ text, source, target }).then(response => {
++    if (typeof response.error === 'string') throw new Error(response.error);
 +    if (typeof response.text !== 'string' || !response.text.trim()) {
 +      throw new Error('Translation unavailable');
 +    }
@@ -947,7 +976,7 @@ index 0000000..e393509
 +  const enabled = useInlineAutoTranslation();
 +  const element = useRef<HTMLDivElement>(null);
 +  const [visible, show] = useState(false);
-+  const [failed, setFailed] = useState(false);
++  const [failure, setFailure] = useState('');
 +  const [attempt, retry] = useState(0);
 +  const [result, setResult] = useState<{ text: string; translation: string }>();
 +  useEffect(() => {
@@ -967,11 +996,11 @@ index 0000000..e393509
 +      !visible ||
 +      !translate ||
 +      !text.trim() ||
-+      text.length > 4000
++      Array.from(text).length > 4000
 +    ) {
 +      return;
 +    }
-+    setFailed(false);
++    setFailure('');
 +    let disposed = false;
 +    const start = () => {
 +      let pending = allowed.get(text);
@@ -995,9 +1024,9 @@ index 0000000..e393509
 +            setResult({ text, translation });
 +          }
 +        },
-+        () => {
++        (error: unknown) => {
 +          allowed.delete(text);
-+          if (!disposed) setFailed(true);
++          if (!disposed) setFailure(error instanceof Error ? error.message : '翻译服务暂时不可用');
 +        }
 +      );
 +    };
@@ -1010,9 +1039,9 @@ index 0000000..e393509
 +  }, [attempt, enabled, text, visible]);
 +  return (
 +    <div ref={element} style={{ minHeight: 1 }}>
-+      {enabled && failed && (
++      {enabled && failure && (
 +        <button type="button" onClick={event => { event.stopPropagation(); retry(value => value + 1); }}>
-+          译文未显示，重试
++          {failure} · 重试
 +        </button>
 +      )}
 +      {enabled &&

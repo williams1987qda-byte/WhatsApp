@@ -14,11 +14,11 @@ jobs:
       - name: Wait for client build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run watch 48621342953 --repo ${{ github.repository }} --exit-status --interval 10
+        run: gh run watch 48874317506 --repo ${{ github.repository }} --exit-status --interval 10
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '48621342953'
+          run-id: '48874317506'
           name: signal-inline-windows-x64
           path: SignalInline
       - uses: actions/setup-node@v4

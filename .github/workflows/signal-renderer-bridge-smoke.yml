@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
-      - name: Verify Signal React can reach both translation methods in the preload world
+      - name: Verify Signal React can reach the translation method in the preload world
         shell: pwsh
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/signalapp/Signal-Desktop.git signal-fixture
@@ -54,17 +54,13 @@ jobs:
               assert.deepEqual(message,{text:'你好',source:'zh',target:'pt'});
               return 'Olá';
             });
-            ipcMain.handle('chat-translator:poll-draft', (_, message) => {
-              assert.deepEqual(message,{conversation:'test',empty:true,ack:''});
-              return {text:'Olá',id:'draft'};
-            });
             await win.loadURL('data:text/html;charset=utf-8,<title>Signal bridge fixture</title>');
             const result = await win.webContents.executeJavaScriptInIsolatedWorld(999, [{
-              code: "(async()=>[await window.InlineTranslate('你好','zh','pt'),await window.InlineDraftPoll('test',true,'')])()"
+              code: "window.InlineTranslate('你好','zh','pt')"
             }]);
-            assert.deepEqual(result,['Olá',{text:'Olá',id:'draft'}]);
+            assert.equal(result, 'Olá');
             assert.equal(await win.webContents.executeJavaScript("typeof window.InlineTranslate"), 'undefined');
-            console.log('PASS: isolated Signal world sent translation and draft IPC and received both replies');
+            console.log('PASS: isolated Signal world sent translation IPC and received its reply');
             app.exit(0);
           }).catch(error => { console.error(error); app.exit(1); });
           '@ | Set-Content -Encoding UTF8 fixture-main.cjs

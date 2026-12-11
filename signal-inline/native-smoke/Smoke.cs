@@ -5,26 +5,12 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 namespace ChatTranslator
 {
-    internal sealed class TranslationProviders
-    {
-        internal System.Threading.Tasks.Task<string> Translate(string text, string source, string target) =>
-            System.Threading.Tasks.Task.FromResult(text == "signal 123" ? "Olá" : "Unexpected");
-    }
+    internal sealed class TranslationProviders { }
     internal sealed class SignalTranslationBridge : IDisposable
     {
         internal SignalTranslationBridge(TranslationProviders providers) { }
         internal string Name = "ctsignal-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         internal bool Active;
-        internal string CurrentConversation => Active ? "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" : null;
-        private string applied;
-        internal bool HasDraft(string conversation) => false;
-        internal string QueueDraft(string conversation, string text)
-        {
-            if (conversation != CurrentConversation || text != "Olá") return null;
-            return applied = "test";
-        }
-        internal bool WasApplied(string id) => applied == id;
-        internal void CancelDraft(string id) { }
         public void Dispose() { }
     }
     internal static class Smoke

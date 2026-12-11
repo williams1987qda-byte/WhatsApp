@@ -18,67 +18,6 @@ namespace ChatTranslator
         internal volatile bool Active;
         internal string Name { get; } = "ctsignal-" + Guid.NewGuid().ToString("N");
 
-        private readonly object draftGate = new object();
-        private string conversation;
-        private DateTime conversationSeen;
-        private string queuedText;
-        private string queuedId;
-        private string queuedConversation;
-        private DateTime queuedUntil;
-        private string confirmedId;
-
-        internal string CurrentConversation
-        {
-            get { lock (draftGate) return Active && DateTime.UtcNow - conversationSeen < TimeSpan.FromSeconds(3) ? conversation : null; }
-        }
-
-        internal string QueueDraft(string targetConversation, string text)
-        {
-            lock (draftGate)
-            {
-                if (CurrentConversation != targetConversation || targetConversation == null) return null;
-                queuedConversation = targetConversation;
-                queuedText = text;
-                queuedId = Guid.NewGuid().ToString("N");
-                queuedUntil = DateTime.UtcNow.AddSeconds(7);
-                return queuedId;
-            }
-        }
-
-        internal bool WasApplied(string id)
-        {
-            lock (draftGate) return confirmedId == id;
-        }
-
-        internal void CancelDraft(string id)
-        {
-            lock (draftGate)
-            {
-                if (queuedId == id) { queuedText = null; queuedId = null; }
-            }
-        }
-
-        private object PollDraft(Dictionary<string, string> request)
-        {
-            var current = request["conversation"];
-            if (!Guid.TryParse(current, out _)) throw new InvalidDataException();
-            lock (draftGate)
-            {
-                conversation = current;
-                conversationSeen = DateTime.UtcNow;
-                if (request.TryGetValue("ack", out var ack) && ack == queuedId && current == queuedConversation)
-                {
-                    confirmedId = ack;
-                    queuedText = null;
-                    queuedId = null;
-                }
-                if (queuedText == null || current != queuedConversation || DateTime.UtcNow > queuedUntil ||
-                    request["empty"] != "yes")
-                    return new { text = "", id = "" };
-                return new { text = queuedText, id = queuedId };
-            }
-        }
-
         internal SignalTranslationBridge(TranslationProviders providers)
         {
             this.providers = providers;
@@ -117,11 +56,6 @@ namespace ChatTranslator
                                 }
                                 if (!Active || input.Length > 30000) throw new InvalidDataException();
                                 var request = json.Deserialize<Dictionary<string, string>>(input.ToString());
-                                if (request.TryGetValue("action", out var action) && action == "poll-draft")
-                                {
-                                    await writer.WriteAsync(json.Serialize(PollDraft(request))).ConfigureAwait(false);
-                                    continue;
-                                }
                                 var text = request["text"];
                                 var source = request["source"];
                                 var target = request["target"];

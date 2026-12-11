@@ -7,11 +7,11 @@ index e8cfc1d..7cfc7fd 100644
  // SPDX-License-Identifier: AGPL-3.0-only
  
 +import { dockDesktopWindow } from '@signalapp/windows-ucv';
-+import { pollInlineDraft, translateInline } from './inlineTranslation.main.ts';
++import { translateInline } from './inlineTranslation.main.ts';
  import { join, normalize, extname, dirname, basename } from 'node:path';
  import { pathToFileURL } from 'node:url';
  import * as os from 'node:os';
-@@ -169,6 +171,21 @@ if (OS.isMacOS()) {
+@@ -169,6 +171,15 @@ if (OS.isMacOS()) {
  // Keep a global reference of the window object, if you don't, the window will
  //   be closed automatically when the JavaScript object is garbage collected.
  let mainWindow: BrowserWindow | undefined;
@@ -24,16 +24,10 @@ index e8cfc1d..7cfc7fd 100644
 +  }
 +  return translateInline(request);
 +});
-+ipc.handle('chat-translator:poll-draft', (event, request: unknown) => {
-+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
-+    throw new Error('Invalid draft origin');
-+  }
-+  return pollInlineDraft(request);
-+});
  let mainWindowCreated = false;
  let loadingWindow: BrowserWindow | undefined;
  
-@@ -782,7 +799,47 @@ async function createWindow() {
+@@ -782,7 +793,47 @@ async function createWindow() {
    log.info('Initializing BrowserWindow config:', windowOptions);
  
    // Create the browser window.
@@ -81,7 +75,7 @@ index e8cfc1d..7cfc7fd 100644
  
    mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
      log.error(Errors.toLogFormat(error));
-@@ -2473,7 +2530,7 @@ app.on('ready', async () => {
+@@ -2473,7 +2524,7 @@ app.on('ready', async () => {
          if (!loadingWindow) {
            return;
          }
@@ -682,7 +676,7 @@ index a9638bcae..2896f4f85 100644
  
  import { createLogger } from '../../logging/log.std.ts';
  
-@@ -192,6 +192,18 @@ if (window.SignalContext.config.ciMode === 'full') {
+@@ -192,6 +192,14 @@ if (window.SignalContext.config.ciMode === 'full') {
  }
  
  if (getEnvironment() !== Environment.Test) {
@@ -690,13 +684,9 @@ index a9638bcae..2896f4f85 100644
 +  // this window object; exposing a value only in the main world won't reach them.
 +  const translationWindow = window as Window & {
 +    InlineTranslate?: (text: string, source: string, target: string) => Promise<string>;
-+    InlineDraftPoll?: (conversation: string, empty: boolean, ack: string) =>
-+      Promise<{ text?: string; id?: string }>;
 +  };
 +  translationWindow.InlineTranslate = (text, source, target) =>
 +    ipcRenderer.invoke('chat-translator:inline', { text, source, target });
-+  translationWindow.InlineDraftPoll = (conversation, empty, ack) =>
-+    ipcRenderer.invoke('chat-translator:poll-draft', { conversation, empty, ack });
 +
    contextBridge.exposeInMainWorld('showDebugLog', window.IPC.showDebugLog);
    contextBridge.exposeInMainWorld('startApp', window.startApp);
@@ -706,7 +696,7 @@ new file mode 100644
 index 000000000..24f74f967
 --- /dev/null
 +++ b/app/inlineTranslation.main.ts
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,66 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { createConnection } from 'node:net';
 +
@@ -734,18 +724,7 @@ index 000000000..24f74f967
 +  });
 +}
 +
-+export function pollInlineDraft(value: unknown): Promise<Record<string, unknown>> {
-+  if (!value || typeof value !== 'object') return Promise.reject(new Error('Invalid draft request'));
-+  const { conversation, empty, ack } = value as Record<string, unknown>;
-+  if (typeof conversation !== 'string' || !/^[a-f0-9-]{32,36}$/i.test(conversation) ||
-+      typeof empty !== 'boolean' || typeof ack !== 'string' ||
-+      (ack !== '' && !/^[a-f0-9]{32}$/.test(ack))) {
-+    return Promise.reject(new Error('Invalid draft request'));
-+  }
-+  return pipeRequest({ action: 'poll-draft', conversation, empty: empty ? 'yes' : 'no', ack }, 2500);
-+}
-+
-+function pipeRequest(payload: Record<string, string>, timeout = 45000): Promise<Record<string, unknown>> {
++function pipeRequest(payload: Record<string, string>): Promise<Record<string, unknown>> {
 +  const pipe = process.env.CHATTRANSLATOR_SIGNAL_PIPE;
 +  if (!pipe || !/^ctsignal-[a-f0-9]{32}$/.test(pipe)) {
 +    return Promise.reject(new Error('Translation unavailable'));
@@ -753,7 +732,7 @@ index 000000000..24f74f967
 +  return new Promise((resolve, reject) => {
 +    const connection = createConnection('\\\\.\\pipe\\' + pipe);
 +    let result = '';
-+    connection.setTimeout(timeout);
++    connection.setTimeout(45000);
 +    connection.setEncoding('utf8');
 +    connection.once('connect', () =>
 +      connection.write(JSON.stringify(payload) + '\n')

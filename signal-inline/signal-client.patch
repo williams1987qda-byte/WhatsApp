@@ -416,7 +416,7 @@ index eced054b7..489809df5 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..e808db4 100644
+index a7a8921..c43568e 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -459,7 +459,29 @@ index a7a8921..e808db4 100644
    const propsRef = useRef<Props>(props);
    const canSendRef = useRef<boolean>(false);
    const memberRepositoryRef = useRef<MemberRepository>(new MemberRepository());
-@@ -383,12 +395,12 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -307,7 +319,7 @@ export function CompositionInput(props: Props): ReactElement {
+   const focus = useCallback(() => {
+     const quill = quillRef.current;
+ 
+-    if (quill === undefined) {
++    if (quill === undefined || document.activeElement === replyInputRef.current) {
+       return;
+     }
+ 
+@@ -372,7 +384,11 @@ export function CompositionInput(props: Props): ReactElement {
+       if (cursorToEnd) {
+         // Waiting a tick here helps cursor positioning with custom blots
+         // that do not have surrounding guards
+-        setTimeout(() => quill.setSelection(quill.getLength(), 0), 0);
++        setTimeout(() => {
++          if (quillRef.current === quill && document.activeElement !== replyInputRef.current) {
++            quill.setSelection(quill.getLength(), 0);
++          }
++        }, 0);
+       }
+     },
+     []
+@@ -383,12 +399,12 @@ export function CompositionInput(props: Props): ReactElement {
      const quill = quillRef.current;
  
      if (quill === undefined) {
@@ -474,7 +496,7 @@ index a7a8921..e808db4 100644
      }
  
      const { text, bodyRanges } = getTextAndRanges();
-@@ -401,8 +413,15 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -401,8 +417,15 @@ export function CompositionInput(props: Props): ReactElement {
  
      if (!didSend) {
        canSendRef.current = true;
@@ -491,18 +513,7 @@ index a7a8921..e808db4 100644
  
    const hasFocus = useCallback(() => {
      return quillRef.current?.hasFocus() ?? false;
-@@ -410,7 +429,9 @@ export function CompositionInput(props: Props): ReactElement {
- 
-   useImperativeHandle(inputApi, () => {
-     return {
--      focus,
-+      focus: () => {
-+        if (document.activeElement !== replyInputRef.current) focus();
-+      },
-       hasFocus,
-       insertEmoji,
-       setContents,
-@@ -739,7 +760,7 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -739,7 +762,7 @@ export function CompositionInput(props: Props): ReactElement {
      }
  
      quill.enable(!disabled);
@@ -511,7 +522,18 @@ index a7a8921..e808db4 100644
    }, [disabled]);
  
    useEffect(() => {
-@@ -1031,6 +1052,125 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -948,7 +971,9 @@ export function CompositionInput(props: Props): ReactElement {
+             // position needs to be pushed to the end of the input manually.
+             quill.once(Emitter.events.EDITOR_CHANGE, () => {
+               setTimeout(() => {
+-                quill.setSelection(quill.getLength(), 0);
++                if (document.activeElement !== replyInputRef.current) {
++                  quill.setSelection(quill.getLength(), 0);
++                }
+                 quill.root.classList.add('ql-editor--loaded');
+               }, 0);
+             });
+@@ -1031,6 +1056,125 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -593,7 +615,7 @@ index a7a8921..e808db4 100644
 +      const translation = (await translate(text, 'auto', translationLanguage)).trim();
 +      if (pendingReply.current !== request ||
 +          latestConversation.current !== conversationId ||
-+          quillRef.current !== editor || propsRef.current.disabled ||
++          quillRef.current !== editor || replyComposing.current || propsRef.current.disabled ||
 +          propsRef.current.draftEditMessage || propsRef.current.isViewOnceActive ||
 +          (!translatesCaption && replyInputRef.current?.value !== source)) return;
 +      if (!translation) throw new Error('Empty translation');
@@ -637,7 +659,7 @@ index a7a8921..e808db4 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1249,122 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1253,125 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -657,7 +679,10 @@ index a7a8921..e808db4 100644
 +              rows={2}
 +              style={{ width: '100%', resize: 'vertical', padding: '6px 8px' }}
 +              onChange={event => changeReplyText(event.target.value)}
-+              onCompositionStart={() => { replyComposing.current = true; }}
++              onCompositionStart={event => {
++                replyComposing.current = true;
++                changeReplyText(event.currentTarget.value);
++              }}
 +              onCompositionEnd={() => { replyComposing.current = false; }}
 +              onBlur={() => { replyComposing.current = false; }}
 +              onKeyDown={event => {

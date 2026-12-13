@@ -48,6 +48,18 @@ jobs:
         run: |
           $output = Resolve-Path signal-build/win-unpacked
           if (!(Test-Path (Join-Path $output 'ChatTranslatorSignal.exe'))) { throw 'Custom executable is missing' }
+          @'
+          import json, re, struct, sys
+          with open(sys.argv[1], 'rb') as archive:
+              _, header, _, json_size = struct.unpack('<IIII', archive.read(16))
+              index = json.loads(archive.read(json_size))
+              entry = index['files']['bundles']['files']['preload']['files']['main.js']
+              archive.seek(8 + header + int(entry['offset']))
+              preload = archive.read(entry['size']).decode()
+          assert '关闭当前会话' in preload, 'Conversation close button is missing'
+          assert re.search(r'\.InlineTranslate\s*=\s*[^;]{1,400}chat-translator:inline[^;]{0,400}messageId', preload), 'Signal translation preload bridge is missing'
+          '@ | python -X utf8 - (Join-Path $output 'resources/app.asar')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $native = Get-ChildItem $output -Recurse -Filter '*.node'
           foreach ($fragment in @('windows-ucv', 'libsignal-client', 'ringrtc', 'sqlcipher')) {
             if (!($native | Where-Object { $_.FullName -like "*$fragment*" -and ([IO.File]::ReadAllBytes($_.FullName)[0..1] -join ' ') -eq '77 90' })) {

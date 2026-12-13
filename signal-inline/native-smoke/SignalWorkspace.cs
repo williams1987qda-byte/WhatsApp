@@ -21,10 +21,23 @@ namespace ChatTranslator
         private Process process;
         private IntPtr child;
         private bool opening;
+        private bool refreshing;
+        private readonly Button refresh = new Button { Text = "刷新 Signal", AutoSize = true, Enabled = false };
+        private bool translationEnabled = true;
         private Size fittedSize;
+        internal void SetTranslationEnabled(bool enabled)
+        {
+            translationEnabled = enabled;
+            bridge.Active = Visible && enabled;
+        }
+
         public SignalWorkspace(TranslationProviders providers, string profileId = null)
         {
+#if V2_ACCEPTANCE
+            this.profileId = profileId ?? "6de1ca01aa174e86b863cc0b888c218f";
+#else
             this.profileId = profileId;
+#endif
             bridge = new SignalTranslationBridge(providers);
             Dock = DockStyle.Fill;
             var toolbar = new FlowLayoutPanel
@@ -32,16 +45,18 @@ namespace ChatTranslator
                 Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10), WrapContents = true
             };
             toolbar.Controls.Add(connect);
+            toolbar.Controls.Add(refresh);
             toolbar.Controls.Add(status);
             Controls.Add(host);
             Controls.Add(toolbar);
             connect.Enabled = File.Exists(Executable);
             status.Text = connect.Enabled ? "首次使用请扫描 Signal 连接二维码。" : "没有找到随安装包提供的 Signal 组件。";
             connect.Click += async (_, __) => await OpenIfNeeded();
+            refresh.Click += async (_, __) => await RefreshSignal();
             host.Resize += (_, __) => FitWindow();
             VisibleChanged += (_, __) =>
             {
-                bridge.Active = Visible;
+                bridge.Active = Visible && translationEnabled;
                 if (Visible) FitWindow();
             };
             Disposed += (_, __) =>
@@ -54,7 +69,7 @@ namespace ChatTranslator
 
         internal async Task OpenIfNeeded()
         {
-            if (opening || IsDisposed || !Visible || !File.Exists(Executable)) return;
+            if (opening || refreshing || IsDisposed || !Visible || !File.Exists(Executable)) return;
             if (IsWindow(child))
             {
                 FitWindow();
@@ -63,10 +78,11 @@ namespace ChatTranslator
 
             opening = true;
             connect.Enabled = false;
+            refresh.Enabled = false;
             status.Text = "正在打开 Signal…";
             try
             {
-                bridge.Active = true;
+                bridge.Active = Visible && translationEnabled;
                 if (process == null || process.HasExited)
                 {
                     var start = new ProcessStartInfo(Executable)
@@ -126,8 +142,54 @@ namespace ChatTranslator
             finally
             {
                 opening = false;
-                if (!IsDisposed) connect.Enabled = true;
+                if (!IsDisposed)
+                {
+                    connect.Enabled = true;
+                    refresh.Enabled = IsWindow(child);
+                }
             }
+        }
+
+        private async Task RefreshSignal()
+        {
+            var running = process;
+            if (opening || refreshing || !IsWindow(child) || running == null) return;
+
+            refreshing = true;
+            connect.Enabled = false;
+            refresh.Enabled = false;
+            status.Text = "正在刷新 Signal…";
+            try
+            {
+                if (!PostMessage(child, 0x0010, IntPtr.Zero, IntPtr.Zero))
+                {
+                    status.Text = "暂时无法刷新 Signal，请重试。";
+                    return;
+                }
+
+                // Wait for Signal's normal shutdown to finish before reusing its profile.
+                for (var attempt = 0; attempt < 80 && !running.HasExited; attempt++)
+                {
+                    await Task.Delay(250);
+                    if (IsDisposed) return;
+                }
+                if (!running.HasExited)
+                {
+                    status.Text = "Signal 仍在关闭，请稍后重试。";
+                    return;
+                }
+                child = IntPtr.Zero;
+            }
+            finally
+            {
+                refreshing = false;
+                if (!IsDisposed)
+                {
+                    connect.Enabled = true;
+                    refresh.Enabled = IsWindow(child);
+                }
+            }
+            await OpenIfNeeded();
         }
 
         private void FitWindow()

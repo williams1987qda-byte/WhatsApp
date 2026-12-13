@@ -49,6 +49,7 @@ namespace ChatTranslator
                 var phase = 0;
                 var confirmations = 0;
                 var result = 1;
+                var originalSecondPid = 0;
                 var deadline = DateTime.UtcNow.AddSeconds(58);
                 var active = view;
                 form.Controls.Add(view);
@@ -78,7 +79,8 @@ namespace ChatTranslator
                     var hit = WindowFromPoint(center);
                     if (child != IntPtr.Zero && GetParent(child) == panel.Handle &&
                         (GetWindowLong(child, -16) & 0x40000000) != 0 &&
-                        IsWindowVisible(child) && (hit == child || IsChild(child, hit)))
+                        IsWindowVisible(child) && (hit == child || IsChild(child, hit)) &&
+                        (phase != 6 || Read<Process>(active, "process").Id != originalSecondPid))
                     {
                         if (++confirmations >= 3)
                         {
@@ -118,8 +120,19 @@ namespace ChatTranslator
                                     return;
                                 }
                                 Console.WriteLine("PASS: a second independent Signal instance is visible and the first remains attached");
-                                result = 0;
-                                form.Close();
+                                if (phase == 6)
+                                {
+                                    originalSecondPid = Read<Process>(second, "process").Id;
+                                    if (!Read<Button>(second, "refresh").Enabled) { form.Close(); return; }
+                                    confirmations = 0;
+                                    Read<Button>(second, "refresh").PerformClick();
+                                }
+                                else
+                                {
+                                    Console.WriteLine("PASS: refreshing Signal replaced the current process and kept the other workspace attached");
+                                    result = 0;
+                                    form.Close();
+                                }
                             }
                         }
                     }

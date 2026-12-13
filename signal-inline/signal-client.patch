@@ -1,17 +1,22 @@
 diff --git a/app/inlineTranslation.main.ts b/app/inlineTranslation.main.ts
 new file mode 100644
-index 0000000..93355ab
+index 0000000..2657b1f
 --- /dev/null
 +++ b/app/inlineTranslation.main.ts
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,83 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { createConnection } from 'node:net';
++import { join } from 'node:path';
++import { app, safeStorage } from 'electron';
++import { createInlineTranslationCache } from './inlineTranslationCache.main.ts';
++
++let cache: ReturnType<typeof createInlineTranslationCache> | undefined;
 +
 +export function translateInline(value: unknown): Promise<string> {
 +  if (!value || typeof value !== 'object') {
 +    return Promise.reject(new Error('Translation unavailable'));
 +  }
-+  const { text, source, target } = value as Record<string, unknown>;
++  const { text, source, target, messageId } = value as Record<string, unknown>;
 +  if (
 +    typeof text !== 'string'  ||
 +    !text.trim() ||
@@ -23,13 +28,24 @@ index 0000000..93355ab
 +  ) {
 +    return Promise.reject(new Error('Invalid translation request'));
 +  }
-+  return pipeRequest({ text, source, target }).then(response => {
++  const request = () => pipeRequest({ text, source, target }).then(response => {
 +    if (typeof response.error === 'string') throw new Error(response.error);
 +    if (typeof response.text !== 'string' || !response.text.trim()) {
 +      throw new Error('Translation unavailable');
 +    }
 +    return response.text;
 +  });
++
++  if (process.platform !== 'win32' || !safeStorage.isEncryptionAvailable() ||
++      source !== 'auto' || target !== 'zh' || typeof messageId !== 'string' ||
++      !/^[a-zA-Z0-9_-]{1,128}$/.test(messageId)) return request();
++
++  cache ??= createInlineTranslationCache(
++    join(app.getPath('userData'), 'translator-cache-v1'),
++    value => safeStorage.encryptString(value),
++    value => safeStorage.decryptString(value)
++  );
++  return cache(JSON.stringify([messageId, text, source, target]), request);
 +}
 +
 +function pipeRequest(payload: Record<string, string>): Promise<Record<string, unknown>> {
@@ -70,6 +86,87 @@ index 0000000..93355ab
 +      reject(new Error('Translation connection closed'))
 +    );
 +  });
++}
+diff --git a/app/inlineTranslationCache.main.ts b/app/inlineTranslationCache.main.ts
+new file mode 100644
+index 0000000..98ad0e7
+--- /dev/null
++++ b/app/inlineTranslationCache.main.ts
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { createHash, randomUUID } from 'node:crypto';
++import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
++import { join } from 'node:path';
++
++const retention = 90 * 24 * 60 * 60 * 1000;
++const maxEntryBytes = 32_768;
++const maxEntriesPerBucket = 24;
++const entryPattern = /^[a-f0-9]{62}$/;
++
++export function createInlineTranslationCache(
++  directory: string,
++  encrypt: (value: string) => Buffer,
++  decrypt: (value: Buffer) => string
++): (key: string, translate: () => Promise<string>) => Promise<string> {
++  const inFlight = new Map<string, Promise<string>>();
++  const maintenance = new Map<string, Promise<void>>();
++
++  async function prune(bucket: string): Promise<void> {
++    const names = (await readdir(bucket)).filter(name => entryPattern.test(name));
++    if (names.length <= maxEntriesPerBucket) return;
++    const entries = await Promise.all(names.map(async name => {
++      const path = join(bucket, name);
++      return { path, stamp: (await stat(path).catch(() => undefined))?.mtimeMs ?? 0 };
++    }));
++    entries.sort((a, b) => b.stamp - a.stamp);
++    await Promise.all(entries.slice(maxEntriesPerBucket).map(entry =>
++      unlink(entry.path).catch(() => undefined)
++    ));
++  }
++
++  async function loadOrTranslate(digest: string, translate: () => Promise<string>): Promise<string> {
++    const bucket = join(directory, digest.slice(0, 2));
++    const path = join(bucket, digest.slice(2));
++    try {
++      const info = await stat(path);
++      if (info.size <= maxEntryBytes && Date.now() - info.mtimeMs < retention) {
++        const result = decrypt(await readFile(path));
++        if (result.trim()) return result;
++      }
++    } catch {
++      // A missing or unreadable cache entry can be replaced after translation.
++    }
++
++    const result = await translate();
++    if (!result.trim()) return result;
++    const previous = maintenance.get(bucket) ?? Promise.resolve();
++    const save = previous.then(async () => {
++      const encrypted = encrypt(result);
++      if (encrypted.length > maxEntryBytes) return;
++      const temporary = join(bucket, '.' + randomUUID());
++      await mkdir(bucket, { recursive: true });
++      try {
++        await writeFile(temporary, encrypted, { flag: 'wx' });
++        await rename(temporary, path);
++      } finally {
++        await unlink(temporary).catch(() => undefined);
++      }
++      await prune(bucket);
++    }).catch(() => undefined);
++    maintenance.set(bucket, save);
++    await save;
++    if (maintenance.get(bucket) === save) maintenance.delete(bucket);
++    return result;
++  }
++
++  return (key, translate) => {
++    const digest = createHash('sha256').update(key).digest('hex');
++    const existing = inFlight.get(digest);
++    if (existing) return existing;
++    const pending = loadOrTranslate(digest, translate).finally(() => inFlight.delete(digest));
++    inFlight.set(digest, pending);
++    return pending;
++  };
 +}
 diff --git a/app/main.main.ts b/app/main.main.ts
 index e8cfc1d..49e1478 100644
@@ -872,17 +969,18 @@ index a7a8921..387261f 100644
            <AxoTooltip.Root
 diff --git a/ts/components/InlineTranslation.dom.tsx b/ts/components/InlineTranslation.dom.tsx
 new file mode 100644
-index 0000000..18b69d2
+index 0000000..150bcb7
 --- /dev/null
 +++ b/ts/components/InlineTranslation.dom.tsx
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,156 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { useEffect, useRef, useState } from 'react';
 +
 +type Translate = (
 +  text: string,
 +  source: string,
-+  target: string
++  target: string,
++  messageId?: string
 +) => Promise<string>;
 +
 +export function inlineTranslator(): Translate | undefined {
@@ -938,7 +1036,10 @@ index 0000000..18b69d2
 +  }, Math.max(120, resumeAfter - performance.now()));
 +}
 +
-+export function InlineTranslation({ text }: { text: string }) {
++export function InlineTranslation({ text, messageId }: {
++  text: string;
++  messageId?: string;
++}) {
 +  const enabled = useInlineAutoTranslation();
 +  const element = useRef<HTMLDivElement>(null);
 +  const [visible, show] = useState(false);
@@ -969,10 +1070,11 @@ index 0000000..18b69d2
 +    setFailure('');
 +    let disposed = false;
 +    const start = () => {
-+      let pending = allowed.get(text);
++      const key = JSON.stringify([messageId, text]);
++      let pending = allowed.get(key);
 +      if (!pending) {
 +        active += 1;
-+        pending = translate(text, 'auto', 'zh').finally(() => {
++        pending = translate(text, 'auto', 'zh', messageId).finally(() => {
 +          active -= 1;
 +          scheduleQueue();
 +        });
@@ -982,7 +1084,7 @@ index 0000000..18b69d2
 +            allowed.delete(oldest.value);
 +          }
 +        }
-+        allowed.set(text, pending);
++        allowed.set(key, pending);
 +      }
 +      void pending.then(
 +        translation => {
@@ -991,7 +1093,7 @@ index 0000000..18b69d2
 +          }
 +        },
 +        (error: unknown) => {
-+          allowed.delete(text);
++          if (allowed.get(key) === pending) allowed.delete(key);
 +          if (!disposed) setFailure(error instanceof Error ? error.message : '翻译服务暂时不可用');
 +        }
 +      );
@@ -1002,7 +1104,7 @@ index 0000000..18b69d2
 +      disposed = true;
 +      queue.delete(start);
 +    };
-+  }, [attempt, enabled, text, visible]);
++  }, [attempt, enabled, messageId, text, visible]);
 +  return (
 +    <div ref={element} style={{ minHeight: 1 }}>
 +      {enabled && failure && (
@@ -1092,7 +1194,7 @@ index 1b7fde8..c62aa05 100644
                  <AxoDropdownMenu.Trigger disabled={isSelectMode}>
                    <AxoIconButton.Root
 diff --git a/ts/components/conversation/Message.dom.tsx b/ts/components/conversation/Message.dom.tsx
-index 7c0f5da..e5b31f7 100644
+index 7c0f5da..a8ba3b5 100644
 --- a/ts/components/conversation/Message.dom.tsx
 +++ b/ts/components/conversation/Message.dom.tsx
 @@ -35,6 +35,7 @@ import type { ViewStoryActionCreatorType } from '../../state/ducks/stories.prelo
@@ -1103,7 +1205,7 @@ index 7c0f5da..e5b31f7 100644
  import { MessageBodyReadMore } from './MessageBodyReadMore.dom.tsx';
  import { MessageMetadata } from './MessageMetadata.dom.tsx';
  import { MessageTextMetadataSpacer } from './MessageTextMetadataSpacer.dom.tsx';
-@@ -2468,6 +2469,11 @@ export class Message extends PureComponent<Props, State> {
+@@ -2468,6 +2469,17 @@ export class Message extends PureComponent<Props, State> {
              textAttachment={textAttachment}
            />
          )}
@@ -1111,7 +1213,13 @@ index 7c0f5da..e5b31f7 100644
 +          text &&
 +          !deletedForEveryone &&
 +          !textAttachment &&
-+          !bodyRanges?.length && <InlineTranslation key={id} text={text} />}
++          !bodyRanges?.length && (
++            <InlineTranslation
++              key={id}
++              text={text}
++              messageId={this.props.expirationLength || this.props.expirationTimestamp || this.props.isTapToView ? undefined : id}
++            />
++          )}
          {this.#getMetadataPlacement() === MetadataPlacement.InlineWithText && (
            <MessageTextMetadataSpacer metadataWidth={metadataWidth} />
          )}
@@ -1164,31 +1272,3 @@ index 0000000..e0ddfd0
 +declare module 'fs-xattr' {
 +  export function setAttribute(path: string, name: string, value: string): Promise<void>;
 +}
-diff --git a/ts/windows/main/start.preload.ts b/ts/windows/main/start.preload.ts
-index a9638bc..1569cac 100644
---- a/ts/windows/main/start.preload.ts
-+++ b/ts/windows/main/start.preload.ts
-@@ -2,7 +2,7 @@
- // SPDX-License-Identifier: AGPL-3.0-only
- 
- // oxlint-disable signal-desktop/enforce-file-suffix
--import { contextBridge } from 'electron';
-+import { contextBridge, ipcRenderer } from 'electron';
- 
- import { createLogger } from '../../logging/log.std.ts';
- 
-@@ -192,6 +192,14 @@ if (window.SignalContext.config.ciMode === 'full') {
- }
- 
- if (getEnvironment() !== Environment.Test) {
-+  // Signal mounts React in the isolated preload world. Its components read
-+  // this window object; exposing a value only in the main world won't reach them.
-+  const translationWindow = window as Window & {
-+    InlineTranslate?: (text: string, source: string, target: string) => Promise<string>;
-+  };
-+  translationWindow.InlineTranslate = (text, source, target) =>
-+    ipcRenderer.invoke('chat-translator:inline', { text, source, target });
-+
-   contextBridge.exposeInMainWorld('showDebugLog', window.IPC.showDebugLog);
-   contextBridge.exposeInMainWorld('startApp', window.startApp);
- }

@@ -1,3 +1,76 @@
+diff --git a/app/inlineTranslation.main.ts b/app/inlineTranslation.main.ts
+new file mode 100644
+index 0000000..93355ab
+--- /dev/null
++++ b/app/inlineTranslation.main.ts
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { createConnection } from 'node:net';
++
++export function translateInline(value: unknown): Promise<string> {
++  if (!value || typeof value !== 'object') {
++    return Promise.reject(new Error('Translation unavailable'));
++  }
++  const { text, source, target } = value as Record<string, unknown>;
++  if (
++    typeof text !== 'string'  ||
++    !text.trim() ||
++    Array.from(text).length > 4000 ||
++    typeof source !== 'string' ||
++    !['auto', 'zh'].includes(source) ||
++    typeof target !== 'string' ||
++    !/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/i.test(target)
++  ) {
++    return Promise.reject(new Error('Invalid translation request'));
++  }
++  return pipeRequest({ text, source, target }).then(response => {
++    if (typeof response.error === 'string') throw new Error(response.error);
++    if (typeof response.text !== 'string' || !response.text.trim()) {
++      throw new Error('Translation unavailable');
++    }
++    return response.text;
++  });
++}
++
++function pipeRequest(payload: Record<string, string>): Promise<Record<string, unknown>> {
++  const pipe = process.env.CHATTRANSLATOR_SIGNAL_PIPE;
++  if (!pipe || !/^ctsignal-[a-f0-9]{32}$/.test(pipe)) {
++    return Promise.reject(new Error('Translation unavailable'));
++  }
++  return new Promise((resolve, reject) => {
++    const connection = createConnection('\\\\.\\pipe\\' + pipe);
++    let result = '';
++    connection.setTimeout(45000);
++    connection.setEncoding('utf8');
++    connection.once('connect', () =>
++      connection.write(JSON.stringify(payload) + '\n')
++    );
++    connection.on('data', (data: string) => {
++      result += data;
++      if (result.length > 30000) {
++        connection.destroy(new Error('Invalid translation response'));
++      }
++    });
++    connection.once('end', () => {
++      try {
++        const response = JSON.parse(result);
++        if (!response || typeof response !== 'object') throw new Error('Invalid response');
++        resolve(response);
++      } catch {
++        reject(new Error('Translation unavailable'));
++      }
++    });
++    connection.once('timeout', () =>
++      connection.destroy(new Error('Translation timed out'))
++    );
++    connection.once('error', () =>
++      reject(new Error('Translation unavailable'))
++    );
++    connection.once('close', () =>
++      reject(new Error('Translation connection closed'))
++    );
++  });
++}
 diff --git a/app/main.main.ts b/app/main.main.ts
 index e8cfc1d..49e1478 100644
 --- a/app/main.main.ts
@@ -190,7 +263,7 @@ index e8cfc1d..49e1478 100644
    await ensureFilePermissions([
      'config.json',
 diff --git a/app/user_config.main.ts b/app/user_config.main.ts
-index 133768a57..bcf328dba 100644
+index 133768a..bcf328d 100644
 --- a/app/user_config.main.ts
 +++ b/app/user_config.main.ts
 @@ -6,9 +6,7 @@ import { mkdirSync } from 'node:fs';
@@ -226,7 +299,7 @@ index 133768a57..bcf328dba 100644
  
  if (userData !== undefined) {
 diff --git a/config/production.json b/config/production.json
-index 074a68f63..b85a69295 100644
+index 074a68f..b85a692 100644
 --- a/config/production.json
 +++ b/config/production.json
 @@ -17,5 +17,5 @@
@@ -237,7 +310,7 @@ index 074a68f63..b85a69295 100644
 +  "updatesEnabled": false
  }
 diff --git a/package.json b/package.json
-index 977ef63c2..c664f2d6a 100644
+index 977ef63..c664f2d 100644
 --- a/package.json
 +++ b/package.json
 @@ -2,7 +2,7 @@
@@ -302,7 +375,7 @@ index 977ef63c2..c664f2d6a 100644
      "nsis": {
        "deleteAppDataOnUninstall": true,
 diff --git a/packages/windows-ucv/addon.cpp b/packages/windows-ucv/addon.cpp
-index 54f6f4960..00f0ff402 100644
+index 54f6f49..00f0ff4 100644
 --- a/packages/windows-ucv/addon.cpp
 +++ b/packages/windows-ucv/addon.cpp
 @@ -1,4 +1,5 @@
@@ -371,7 +444,7 @@ index 54f6f4960..00f0ff402 100644
  }
  
 diff --git a/packages/windows-ucv/binding.gyp b/packages/windows-ucv/binding.gyp
-index 141b1d52f..3432b27f0 100644
+index 141b1d5..3432b27 100644
 --- a/packages/windows-ucv/binding.gyp
 +++ b/packages/windows-ucv/binding.gyp
 @@ -11,6 +11,7 @@
@@ -383,7 +456,7 @@ index 141b1d52f..3432b27f0 100644
          ],
          "msvs_settings": {
 diff --git a/packages/windows-ucv/index.ts b/packages/windows-ucv/index.ts
-index d1eae25fb..20b18e680 100644
+index d1eae25..20b18e6 100644
 --- a/packages/windows-ucv/index.ts
 +++ b/packages/windows-ucv/index.ts
 @@ -24,6 +24,7 @@ export type Verification =
@@ -404,7 +477,7 @@ index d1eae25fb..20b18e680 100644
 +  return binding?.dockDesktopWindow(child, parent, parentPid) ?? 120;
 +}
 diff --git a/ts/components/CompositionArea.dom.tsx b/ts/components/CompositionArea.dom.tsx
-index eced054b7..489809df5 100644
+index eced054..489809d 100644
 --- a/ts/components/CompositionArea.dom.tsx
 +++ b/ts/components/CompositionArea.dom.tsx
 @@ -1228,6 +1228,7 @@ export const CompositionArea = memo(function CompositionArea({
@@ -416,14 +489,15 @@ index eced054b7..489809df5 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..e33adb6 100644
+index a7a8921..387261f 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
-@@ -1,6 +1,11 @@
+@@ -1,6 +1,12 @@
  // Copyright 2019 Signal Messenger, LLC
  // SPDX-License-Identifier: AGPL-3.0-only
  
 +import {
++  deferInlineAutoTranslation,
 +  inlineTranslator,
 +  setInlineAutoTranslation,
 +  useInlineAutoTranslation,
@@ -431,7 +505,7 @@ index a7a8921..e33adb6 100644
  import {
    useState,
    useRef,
-@@ -144,6 +149,7 @@ export type InputApi = {
+@@ -144,6 +150,7 @@ export type InputApi = {
  export type Props = Readonly<{
    children?: ReactNode;
    conversationId: string | null;
@@ -439,7 +513,13 @@ index a7a8921..e33adb6 100644
    i18n: LocalizerType;
    disabled?: boolean;
    draftEditMessage: DraftEditMessageType | null;
-@@ -196,6 +202,7 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -192,10 +199,13 @@ export type Props = Readonly<{
+   onToggleViewOnce: () => void;
+ }>;
+ 
++const inlineReplyDrafts = new Map<string, string>();
++
+ export function CompositionInput(props: Props): ReactElement {
    const {
      children,
      conversationId,
@@ -447,19 +527,18 @@ index a7a8921..e33adb6 100644
      disabled,
      draftBodyRanges,
      draftEditMessage,
-@@ -244,6 +251,11 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -244,6 +254,10 @@ export function CompositionInput(props: Props): ReactElement {
    const inputContainerRef = useRef<HTMLDivElement>(null);
    const quillRef = useRef<Quill>(undefined);
  
 +  const replyInputRef = useRef<HTMLTextAreaElement>(null);
 +  const replyComposing = useRef(false);
 +  const [preparedReply, setPreparedReply] = useState('');
-+  const replyDrafts = useRef(new Map<string, string>());
 +
    const propsRef = useRef<Props>(props);
    const canSendRef = useRef<boolean>(false);
    const memberRepositoryRef = useRef<MemberRepository>(new MemberRepository());
-@@ -307,7 +319,7 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -307,7 +321,7 @@ export function CompositionInput(props: Props): ReactElement {
    const focus = useCallback(() => {
      const quill = quillRef.current;
  
@@ -468,7 +547,7 @@ index a7a8921..e33adb6 100644
        return;
      }
  
-@@ -372,7 +384,11 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -372,7 +386,11 @@ export function CompositionInput(props: Props): ReactElement {
        if (cursorToEnd) {
          // Waiting a tick here helps cursor positioning with custom blots
          // that do not have surrounding guards
@@ -481,7 +560,7 @@ index a7a8921..e33adb6 100644
        }
      },
      []
-@@ -383,12 +399,12 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -383,12 +401,12 @@ export function CompositionInput(props: Props): ReactElement {
      const quill = quillRef.current;
  
      if (quill === undefined) {
@@ -496,24 +575,24 @@ index a7a8921..e33adb6 100644
      }
  
      const { text, bodyRanges } = getTextAndRanges();
-@@ -401,8 +417,15 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -401,8 +419,15 @@ export function CompositionInput(props: Props): ReactElement {
  
      if (!didSend) {
        canSendRef.current = true;
 +      return false;
-     }
--  }, [onSubmit]);
++    }
 +    if (preparedReply && text.trim() === preparedReply && conversationId) {
-+      replyDrafts.current.delete(conversationId);
++      inlineReplyDrafts.delete(conversationId);
 +      if (replyInputRef.current) replyInputRef.current.value = '';
 +      setPreparedReply('');
-+    }
+     }
+-  }, [onSubmit]);
 +    return true;
 +  }, [conversationId, onSubmit, preparedReply]);
  
    const hasFocus = useCallback(() => {
      return quillRef.current?.hasFocus() ?? false;
-@@ -739,7 +762,7 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -739,7 +764,7 @@ export function CompositionInput(props: Props): ReactElement {
      }
  
      quill.enable(!disabled);
@@ -522,7 +601,7 @@ index a7a8921..e33adb6 100644
    }, [disabled]);
  
    useEffect(() => {
-@@ -948,7 +971,9 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -948,7 +973,9 @@ export function CompositionInput(props: Props): ReactElement {
              // position needs to be pushed to the end of the input manually.
              quill.once(Emitter.events.EDITOR_CHANGE, () => {
                setTimeout(() => {
@@ -533,7 +612,7 @@ index a7a8921..e33adb6 100644
                  quill.root.classList.add('ql-editor--loaded');
                }, 0);
              });
-@@ -1031,6 +1056,170 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1031,6 +1058,125 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -560,55 +639,10 @@ index a7a8921..e33adb6 100644
 +    setTranslationLanguage(defaultLanguage ?? 'en');
 +  }, [conversationId, defaultLanguage]);
 +
-+  useEffect(() => {
-+    if (!conversationId || !translatesReply) return;
-+    const translate = inlineTranslator();
-+    if (!translate) return;
-+    let disposed = false;
-+    let pending = false;
-+    let receipt = '';
-+    let outcome = '';
-+    const poll = async () => {
-+      if (pending || disposed) return;
-+      pending = true;
-+      try {
-+        const packet = JSON.stringify({ conversation: conversationId, receipt, outcome });
-+        const result = JSON.parse(await translate(packet, 'native-draft', 'local')) as {
-+          id?: string;
-+          text?: string;
-+          conversation?: string;
-+        };
-+        if (disposed || latestConversation.current !== conversationId ||
-+            result.conversation !== conversationId || !result.id ||
-+            result.id === receipt || typeof result.text !== 'string') return;
-+        const input = replyInputRef.current;
-+        receipt = result.id;
-+        if (!input || input.value || replyComposing.current || propsRef.current.disabled ||
-+            propsRef.current.draftEditMessage || propsRef.current.isViewOnceActive) {
-+          outcome = 'occupied';
-+          return;
-+        }
-+        input.value = result.text;
-+        replyDrafts.current.set(conversationId, result.text);
-+        pendingReply.current = null;
-+        setPreparedReply('');
-+        setTranslationStatus('草稿已填入，请点击翻译。');
-+        outcome = 'filled';
-+      } catch {
-+        // A hidden or closing desktop workspace may temporarily stop answering.
-+      } finally {
-+        pending = false;
-+      }
-+    };
-+    const interval = setInterval(() => { void poll(); }, 550);
-+    void poll();
-+    return () => { disposed = true; clearInterval(interval); };
-+  }, [conversationId, translatesReply]);
-+
 +  const changeReplyText = (text: string) => {
 +    if (!conversationId) return;
-+    if (text) replyDrafts.current.set(conversationId, text);
-+    else replyDrafts.current.delete(conversationId);
++    if (text) inlineReplyDrafts.set(conversationId, text);
++    else inlineReplyDrafts.delete(conversationId);
 +    pendingReply.current = null;
 +    if (preparedReply) setPreparedReply('');
 +    if (translationStatus) setTranslationStatus('');
@@ -704,7 +738,7 @@ index a7a8921..e33adb6 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1298,125 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1255,131 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -719,16 +753,23 @@ index a7a8921..e33adb6 100644
 +              placeholder="输入原文，回车翻译，再按回车发送。Ctrl+Enter 换行"
 +              key={conversationId}
 +              ref={replyInputRef}
-+              defaultValue={conversationId ? replyDrafts.current.get(conversationId) ?? '' : ''}
++              defaultValue={conversationId ? inlineReplyDrafts.get(conversationId) ?? '' : ''}
 +              maxLength={8000}
 +              rows={2}
 +              style={{ width: '100%', resize: 'vertical', padding: '6px 8px' }}
-+              onChange={event => changeReplyText(event.target.value)}
-+              onCompositionStart={event => {
++              onChange={event => {
++                deferInlineAutoTranslation();
++                if (!replyComposing.current) changeReplyText(event.currentTarget.value);
++              }}
++              onCompositionStart={() => {
 +                replyComposing.current = true;
++                pendingReply.current = null;
++                deferInlineAutoTranslation();
++              }}
++              onCompositionEnd={event => {
++                replyComposing.current = false;
 +                changeReplyText(event.currentTarget.value);
 +              }}
-+              onCompositionEnd={() => { replyComposing.current = false; }}
 +              onBlur={() => { replyComposing.current = false; }}
 +              onKeyDown={event => {
 +                if (event.key === 'Tab' || event.key === 'Escape') return;
@@ -741,8 +782,7 @@ index a7a8921..e33adb6 100644
 +                  const input = event.currentTarget;
 +                  const { selectionStart, selectionEnd } = input;
 +                  if (input.value.length - (selectionEnd - selectionStart) < input.maxLength) {
-+                    input.setRangeText('\n', selectionStart, selectionEnd, 'end');
-+                    changeReplyText(input.value);
++                    document.execCommand('insertText', false, '\n');
 +                  }
 +                  return;
 +                }
@@ -830,171 +870,12 @@ index a7a8921..e33adb6 100644
        {showViewOnceButton && (
          <div className="module-composition-input__view-once-button">
            <AxoTooltip.Root
-diff --git a/ts/components/MediaEditor.dom.tsx b/ts/components/MediaEditor.dom.tsx
-index 0fd0e3120..79d4a221e 100644
---- a/ts/components/MediaEditor.dom.tsx
-+++ b/ts/components/MediaEditor.dom.tsx
-@@ -86,6 +86,7 @@ export type MediaEditorResultType = Readonly<{
- 
- export type PropsType = {
-   isCreatingStory: boolean;
-+  captionTranslationConversationId?: string;
-   doneButtonLabel?: string;
-   i18n: LocalizerType;
-   imageSrc: string;
-@@ -160,6 +161,7 @@ type PendingCropType = {
- 
- export function MediaEditor({
-   doneButtonLabel,
-+  captionTranslationConversationId,
-   i18n,
-   imageSrc,
-   isCreatingStory,
-@@ -1545,6 +1547,7 @@ export function MediaEditor({
-                 )}
-                 <div className="MediaEditor__tools--input">
-                   <CompositionInput
-+                    captionTranslationConversationId={captionTranslationConversationId}
-                     draftText={caption}
-                     draftBodyRanges={hydratedBodyRanges ?? null}
-                     getPreferredBadge={getPreferredBadge}
-diff --git a/ts/components/conversation/Message.dom.tsx b/ts/components/conversation/Message.dom.tsx
-index 7c0f5da47..2aca3a2f9 100644
---- a/ts/components/conversation/Message.dom.tsx
-+++ b/ts/components/conversation/Message.dom.tsx
-@@ -35,6 +35,7 @@ import type { ViewStoryActionCreatorType } from '../../state/ducks/stories.prelo
- import { ReadStatus } from '../../messages/MessageReadStatus.std.ts';
- import { Avatar, AvatarSize } from '../Avatar.dom.tsx';
- import { AvatarSpacer } from '../AvatarSpacer.dom.tsx';
-+import { InlineTranslation } from '../InlineTranslation.dom.tsx';
- import { MessageBodyReadMore } from './MessageBodyReadMore.dom.tsx';
- import { MessageMetadata } from './MessageMetadata.dom.tsx';
- import { MessageTextMetadataSpacer } from './MessageTextMetadataSpacer.dom.tsx';
-@@ -2468,6 +2469,11 @@ export class Message extends PureComponent<Props, State> {
-             textAttachment={textAttachment}
-           />
-         )}
-+        {messageStatusContents == null &&
-+          text &&
-+          !deletedForEveryone &&
-+          !textAttachment &&
-+          !bodyRanges?.length && <InlineTranslation key={id} text={text} />}
-         {this.#getMetadataPlacement() === MetadataPlacement.InlineWithText && (
-           <MessageTextMetadataSpacer metadataWidth={metadataWidth} />
-         )}
-diff --git a/ts/windows/main/start.preload.ts b/ts/windows/main/start.preload.ts
-index a9638bcae..2896f4f85 100644
---- a/ts/windows/main/start.preload.ts
-+++ b/ts/windows/main/start.preload.ts
-@@ -2,7 +2,7 @@
- // SPDX-License-Identifier: AGPL-3.0-only
- 
- // oxlint-disable signal-desktop/enforce-file-suffix
--import { contextBridge } from 'electron';
-+import { contextBridge, ipcRenderer } from 'electron';
- 
- import { createLogger } from '../../logging/log.std.ts';
- 
-@@ -192,6 +192,14 @@ if (window.SignalContext.config.ciMode === 'full') {
- }
- 
- if (getEnvironment() !== Environment.Test) {
-+  // Signal mounts React in the isolated preload world. Its components read
-+  // this window object; exposing a value only in the main world won't reach them.
-+  const translationWindow = window as Window & {
-+    InlineTranslate?: (text: string, source: string, target: string) => Promise<string>;
-+  };
-+  translationWindow.InlineTranslate = (text, source, target) =>
-+    ipcRenderer.invoke('chat-translator:inline', { text, source, target });
-+
-   contextBridge.exposeInMainWorld('showDebugLog', window.IPC.showDebugLog);
-   contextBridge.exposeInMainWorld('startApp', window.startApp);
- }
-diff --git a/app/inlineTranslation.main.ts b/app/inlineTranslation.main.ts
-new file mode 100644
-index 0000000..96d4873
---- /dev/null
-+++ b/app/inlineTranslation.main.ts
-@@ -0,0 +1,73 @@
-+// SPDX-License-Identifier: AGPL-3.0-only
-+import { createConnection } from 'node:net';
-+
-+export function translateInline(value: unknown): Promise<string> {
-+  if (!value || typeof value !== 'object') {
-+    return Promise.reject(new Error('Translation unavailable'));
-+  }
-+  const { text, source, target } = value as Record<string, unknown>;
-+  if (source === 'native-draft' && target === 'local' && typeof text === 'string' && text.length <= 1024) {
-+    return pipeRequest({ text, source, target }).then(response => {
-+      if (typeof response.text !== 'string') throw new Error('Desktop draft unavailable');
-+      return response.text;
-+    });
-+  }
-+  if (
-+    typeof text !== 'string'  ||
-+    !text.trim() ||
-+    Array.from(text).length > 4000 ||
-+    typeof source !== 'string' ||
-+    !['auto', 'zh'].includes(source) ||
-+    typeof target !== 'string' ||
-+    !/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/i.test(target)
-+  ) {
-+    return Promise.reject(new Error('Invalid translation request'));
-+  }
-+  return pipeRequest({ text, source, target }).then(response => {
-+    if (typeof response.error === 'string') throw new Error(response.error);
-+    if (typeof response.text !== 'string' || !response.text.trim()) {
-+      throw new Error('Translation unavailable');
-+    }
-+    return response.text;
-+  });
-+}
-+
-+function pipeRequest(payload: Record<string, string>): Promise<Record<string, unknown>> {
-+  const pipe = process.env.CHATTRANSLATOR_SIGNAL_PIPE;
-+  if (!pipe || !/^ctsignal-[a-f0-9]{32}$/.test(pipe)) {
-+    return Promise.reject(new Error('Translation unavailable'));
-+  }
-+  return new Promise((resolve, reject) => {
-+    const connection = createConnection('\\\\.\\pipe\\' + pipe);
-+    let result = '';
-+    connection.setTimeout(45000);
-+    connection.setEncoding('utf8');
-+    connection.once('connect', () =>
-+      connection.write(JSON.stringify(payload) + '\n')
-+    );
-+    connection.on('data', (data: string) => {
-+      result += data;
-+      if (result.length > 30000) {
-+        connection.destroy(new Error('Invalid translation response'));
-+      }
-+    });
-+    connection.once('end', () => {
-+      try {
-+        const response = JSON.parse(result);
-+        if (!response || typeof response !== 'object') throw new Error('Invalid response');
-+        resolve(response);
-+      } catch {
-+        reject(new Error('Translation unavailable'));
-+      }
-+    });
-+    connection.once('timeout', () =>
-+      connection.destroy(new Error('Translation timed out'))
-+    );
-+    connection.once('error', () =>
-+      reject(new Error('Translation unavailable'))
-+    );
-+    connection.once('close', () =>
-+      reject(new Error('Translation connection closed'))
-+    );
-+  });
-+}
 diff --git a/ts/components/InlineTranslation.dom.tsx b/ts/components/InlineTranslation.dom.tsx
 new file mode 100644
-index 0000000..e393509
+index 0000000..18b69d2
 --- /dev/null
 +++ b/ts/components/InlineTranslation.dom.tsx
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,151 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { useEffect, useRef, useState } from 'react';
 +
@@ -1033,19 +914,28 @@ index 0000000..e393509
 +let active = 0;
 +const queue = new Set<() => void>();
 +let scheduled = false;
++let resumeAfter = 0;
++
++export function deferInlineAutoTranslation(): void {
++  resumeAfter = performance.now() + 250;
++}
 +
 +function scheduleQueue() {
 +  if (scheduled || active >= 2 || queue.size === 0) return;
 +  scheduled = true;
 +  setTimeout(() => {
 +    scheduled = false;
++    if (performance.now() < resumeAfter) {
++      scheduleQueue();
++      return;
++    }
 +    while (active < 2 && queue.size > 0) {
 +      const next = queue.values().next().value;
 +      if (!next) return;
 +      queue.delete(next);
 +      next();
 +    }
-+  }, 120);
++  }, Math.max(120, resumeAfter - performance.now()));
 +}
 +
 +export function InlineTranslation({ text }: { text: string }) {
@@ -1137,9 +1027,135 @@ index 0000000..e393509
 +    </div>
 +  );
 +}
+diff --git a/ts/components/MediaEditor.dom.tsx b/ts/components/MediaEditor.dom.tsx
+index 0fd0e31..79d4a22 100644
+--- a/ts/components/MediaEditor.dom.tsx
++++ b/ts/components/MediaEditor.dom.tsx
+@@ -86,6 +86,7 @@ export type MediaEditorResultType = Readonly<{
+ 
+ export type PropsType = {
+   isCreatingStory: boolean;
++  captionTranslationConversationId?: string;
+   doneButtonLabel?: string;
+   i18n: LocalizerType;
+   imageSrc: string;
+@@ -160,6 +161,7 @@ type PendingCropType = {
+ 
+ export function MediaEditor({
+   doneButtonLabel,
++  captionTranslationConversationId,
+   i18n,
+   imageSrc,
+   isCreatingStory,
+@@ -1545,6 +1547,7 @@ export function MediaEditor({
+                 )}
+                 <div className="MediaEditor__tools--input">
+                   <CompositionInput
++                    captionTranslationConversationId={captionTranslationConversationId}
+                     draftText={caption}
+                     draftBodyRanges={hydratedBodyRanges ?? null}
+                     getPreferredBadge={getPreferredBadge}
+diff --git a/ts/components/conversation/ConversationHeader.dom.tsx b/ts/components/conversation/ConversationHeader.dom.tsx
+index 1b7fde8..c62aa05 100644
+--- a/ts/components/conversation/ConversationHeader.dom.tsx
++++ b/ts/components/conversation/ConversationHeader.dom.tsx
+@@ -163,6 +163,7 @@ export type PropsDataType = {
+ };
+ 
+ export type PropsActionsType = {
++  onCloseConversation?: () => void;
+   onConversationAccept: () => void;
+   onConversationArchive: () => void;
+   onConversationBlock: () => void;
+@@ -215,6 +216,7 @@ export const ConversationHeader = memo(function ConversationHeader({
+   isSelectMode,
+   isSignalConversation,
+   isSmsOnlyOrUnregistered,
++  onCloseConversation,
+   onConversationAccept,
+   onConversationArchive,
+   onConversationBlock,
+@@ -399,6 +401,15 @@ export const ConversationHeader = memo(function ConversationHeader({
+                 variant="implied-secondary"
+               />
+ 
++              {onCloseConversation && (
++                <AxoIconButton.Root
++                  symbol="x"
++                  size="md"
++                  onClick={onCloseConversation}
++                  label="关闭当前会话"
++                  variant="implied-secondary"
++                />
++              )}
+               <AxoDropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
+                 <AxoDropdownMenu.Trigger disabled={isSelectMode}>
+                   <AxoIconButton.Root
+diff --git a/ts/components/conversation/Message.dom.tsx b/ts/components/conversation/Message.dom.tsx
+index 7c0f5da..e5b31f7 100644
+--- a/ts/components/conversation/Message.dom.tsx
++++ b/ts/components/conversation/Message.dom.tsx
+@@ -35,6 +35,7 @@ import type { ViewStoryActionCreatorType } from '../../state/ducks/stories.prelo
+ import { ReadStatus } from '../../messages/MessageReadStatus.std.ts';
+ import { Avatar, AvatarSize } from '../Avatar.dom.tsx';
+ import { AvatarSpacer } from '../AvatarSpacer.dom.tsx';
++import { InlineTranslation } from '../InlineTranslation.dom.tsx';
+ import { MessageBodyReadMore } from './MessageBodyReadMore.dom.tsx';
+ import { MessageMetadata } from './MessageMetadata.dom.tsx';
+ import { MessageTextMetadataSpacer } from './MessageTextMetadataSpacer.dom.tsx';
+@@ -2468,6 +2469,11 @@ export class Message extends PureComponent<Props, State> {
+             textAttachment={textAttachment}
+           />
+         )}
++        {messageStatusContents == null &&
++          text &&
++          !deletedForEveryone &&
++          !textAttachment &&
++          !bodyRanges?.length && <InlineTranslation key={id} text={text} />}
+         {this.#getMetadataPlacement() === MetadataPlacement.InlineWithText && (
+           <MessageTextMetadataSpacer metadataWidth={metadataWidth} />
+         )}
+diff --git a/ts/state/smart/ConversationHeader.preload.tsx b/ts/state/smart/ConversationHeader.preload.tsx
+index 2d6d3f9..0cf5960 100644
+--- a/ts/state/smart/ConversationHeader.preload.tsx
++++ b/ts/state/smart/ConversationHeader.preload.tsx
+@@ -5,6 +5,7 @@ import { memo, useCallback, useMemo, type JSX } from 'react';
+ import { useSelector } from 'react-redux';
+ import type { MuteExpiration } from '@signalapp/types';
+ 
++import { inlineTranslator } from '../../components/InlineTranslation.dom.tsx';
+ import { useContactNameData } from '../../components/conversation/ContactName.dom.tsx';
+ import {
+   ConversationHeader,
+@@ -141,6 +142,7 @@ export const SmartConversationHeader = memo(function SmartConversationHeader({
+ 
+   const {
+     destroyMessages,
++    showConversation,
+     leaveGroup,
+     onArchive,
+     onMarkUnread,
+@@ -290,6 +292,9 @@ export const SmartConversationHeader = memo(function SmartConversationHeader({
+   }, [viewUserStories, conversation.id]);
+ 
+   const minimalConversation = useMinimalConversation(conversation);
++  const onCloseConversation = useCallback(() => {
++    void showConversation({ conversationId: undefined });
++  }, [showConversation]);
+ 
+   return (
+     <ConversationHeader
+@@ -311,6 +316,7 @@ export const SmartConversationHeader = memo(function SmartConversationHeader({
+         (isConversationSMSOnly(conversation) ||
+           isConversationEverUnregistered(conversation))
+       }
++      onCloseConversation={inlineTranslator() ? onCloseConversation : undefined}
+       onConversationAccept={onConversationAccept}
+       onConversationArchive={onConversationArchive}
+       onConversationBlock={onConversationBlock}
 diff --git a/ts/types/fs-xattr.d.ts b/ts/types/fs-xattr.d.ts
 new file mode 100644
-index 000000000..e0ddfd028
+index 0000000..e0ddfd0
 --- /dev/null
 +++ b/ts/types/fs-xattr.d.ts
 @@ -0,0 +1,5 @@
@@ -1148,3 +1164,31 @@ index 000000000..e0ddfd028
 +declare module 'fs-xattr' {
 +  export function setAttribute(path: string, name: string, value: string): Promise<void>;
 +}
+diff --git a/ts/windows/main/start.preload.ts b/ts/windows/main/start.preload.ts
+index a9638bc..1569cac 100644
+--- a/ts/windows/main/start.preload.ts
++++ b/ts/windows/main/start.preload.ts
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: AGPL-3.0-only
+ 
+ // oxlint-disable signal-desktop/enforce-file-suffix
+-import { contextBridge } from 'electron';
++import { contextBridge, ipcRenderer } from 'electron';
+ 
+ import { createLogger } from '../../logging/log.std.ts';
+ 
+@@ -192,6 +192,14 @@ if (window.SignalContext.config.ciMode === 'full') {
+ }
+ 
+ if (getEnvironment() !== Environment.Test) {
++  // Signal mounts React in the isolated preload world. Its components read
++  // this window object; exposing a value only in the main world won't reach them.
++  const translationWindow = window as Window & {
++    InlineTranslate?: (text: string, source: string, target: string) => Promise<string>;
++  };
++  translationWindow.InlineTranslate = (text, source, target) =>
++    ipcRenderer.invoke('chat-translator:inline', { text, source, target });
++
+   contextBridge.exposeInMainWorld('showDebugLog', window.IPC.showDebugLog);
+   contextBridge.exposeInMainWorld('startApp', window.startApp);
+ }

@@ -416,7 +416,7 @@ index eced054b7..489809df5 100644
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..c43568e 100644
+index a7a8921..e33adb6 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,11 @@
@@ -501,13 +501,13 @@ index a7a8921..c43568e 100644
      if (!didSend) {
        canSendRef.current = true;
 +      return false;
-+    }
+     }
+-  }, [onSubmit]);
 +    if (preparedReply && text.trim() === preparedReply && conversationId) {
 +      replyDrafts.current.delete(conversationId);
 +      if (replyInputRef.current) replyInputRef.current.value = '';
 +      setPreparedReply('');
-     }
--  }, [onSubmit]);
++    }
 +    return true;
 +  }, [conversationId, onSubmit, preparedReply]);
  
@@ -533,7 +533,7 @@ index a7a8921..c43568e 100644
                  quill.root.classList.add('ql-editor--loaded');
                }, 0);
              });
-@@ -1031,6 +1056,125 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1031,6 +1056,170 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -559,6 +559,51 @@ index a7a8921..c43568e 100644
 +  useEffect(() => {
 +    setTranslationLanguage(defaultLanguage ?? 'en');
 +  }, [conversationId, defaultLanguage]);
++
++  useEffect(() => {
++    if (!conversationId || !translatesReply) return;
++    const translate = inlineTranslator();
++    if (!translate) return;
++    let disposed = false;
++    let pending = false;
++    let receipt = '';
++    let outcome = '';
++    const poll = async () => {
++      if (pending || disposed) return;
++      pending = true;
++      try {
++        const packet = JSON.stringify({ conversation: conversationId, receipt, outcome });
++        const result = JSON.parse(await translate(packet, 'native-draft', 'local')) as {
++          id?: string;
++          text?: string;
++          conversation?: string;
++        };
++        if (disposed || latestConversation.current !== conversationId ||
++            result.conversation !== conversationId || !result.id ||
++            result.id === receipt || typeof result.text !== 'string') return;
++        const input = replyInputRef.current;
++        receipt = result.id;
++        if (!input || input.value || replyComposing.current || propsRef.current.disabled ||
++            propsRef.current.draftEditMessage || propsRef.current.isViewOnceActive) {
++          outcome = 'occupied';
++          return;
++        }
++        input.value = result.text;
++        replyDrafts.current.set(conversationId, result.text);
++        pendingReply.current = null;
++        setPreparedReply('');
++        setTranslationStatus('草稿已填入，请点击翻译。');
++        outcome = 'filled';
++      } catch {
++        // A hidden or closing desktop workspace may temporarily stop answering.
++      } finally {
++        pending = false;
++      }
++    };
++    const interval = setInterval(() => { void poll(); }, 550);
++    void poll();
++    return () => { disposed = true; clearInterval(interval); };
++  }, [conversationId, translatesReply]);
 +
 +  const changeReplyText = (text: string) => {
 +    if (!conversationId) return;
@@ -659,7 +704,7 @@ index a7a8921..c43568e 100644
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1253,125 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1298,125 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -867,10 +912,10 @@ index a9638bcae..2896f4f85 100644
  }
 diff --git a/app/inlineTranslation.main.ts b/app/inlineTranslation.main.ts
 new file mode 100644
-index 000000000..24f74f967
+index 0000000..96d4873
 --- /dev/null
 +++ b/app/inlineTranslation.main.ts
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,73 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { createConnection } from 'node:net';
 +
@@ -879,8 +924,14 @@ index 000000000..24f74f967
 +    return Promise.reject(new Error('Translation unavailable'));
 +  }
 +  const { text, source, target } = value as Record<string, unknown>;
++  if (source === 'native-draft' && target === 'local' && typeof text === 'string' && text.length <= 1024) {
++    return pipeRequest({ text, source, target }).then(response => {
++      if (typeof response.text !== 'string') throw new Error('Desktop draft unavailable');
++      return response.text;
++    });
++  }
 +  if (
-+    typeof text !== 'string' ||
++    typeof text !== 'string'  ||
 +    !text.trim() ||
 +    Array.from(text).length > 4000 ||
 +    typeof source !== 'string' ||

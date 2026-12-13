@@ -1272,3 +1272,30 @@ index 0000000..e0ddfd0
 +declare module 'fs-xattr' {
 +  export function setAttribute(path: string, name: string, value: string): Promise<void>;
 +}
+diff --git a/ts/windows/main/start.preload.ts b/ts/windows/main/start.preload.ts
+--- a/ts/windows/main/start.preload.ts
++++ b/ts/windows/main/start.preload.ts
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: AGPL-3.0-only
+ 
+ // oxlint-disable signal-desktop/enforce-file-suffix
+-import { contextBridge } from 'electron';
++import { contextBridge, ipcRenderer } from 'electron';
+ 
+ import { createLogger } from '../../logging/log.std.ts';
+ 
+@@ -192,6 +192,14 @@ if (window.SignalContext.config.ciMode === 'full') {
+ }
+ 
+ if (getEnvironment() !== Environment.Test) {
++  // Signal mounts React in the isolated preload world. Its components read
++  // this window object; exposing a value only in the main world won't reach them.
++  const translationWindow = window as Window & {
++    InlineTranslate?: (text: string, source: string, target: string, messageId?: string) => Promise<string>;
++  };
++  translationWindow.InlineTranslate = (text, source, target, messageId) =>
++    ipcRenderer.invoke('chat-translator:inline', { text, source, target, messageId });
++
+   contextBridge.exposeInMainWorld('showDebugLog', window.IPC.showDebugLog);
+   contextBridge.exposeInMainWorld('startApp', window.startApp);
+ }

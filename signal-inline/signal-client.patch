@@ -169,7 +169,7 @@ index 0000000..98ad0e7
 +  };
 +}
 diff --git a/app/main.main.ts b/app/main.main.ts
-index e8cfc1d..49e1478 100644
+index e8cfc1d..a78de32 100644
 --- a/app/main.main.ts
 +++ b/app/main.main.ts
 @@ -1,6 +1,8 @@
@@ -238,7 +238,15 @@ index e8cfc1d..49e1478 100644
  
    const windowOptions: Electron.BrowserWindowConstructorOptions = {
      show: false,
-@@ -782,7 +803,49 @@ async function createWindow() {
+@@ -728,6 +749,7 @@ async function createWindow() {
+     backgroundColor,
+     webPreferences: {
+       ...defaultWebPrefs,
++      ...(isHosted ? { backgroundThrottling: false } : {}),
+       nodeIntegration: false,
+       nodeIntegrationInWorker: false,
+       sandbox: false,
+@@ -782,7 +804,55 @@ async function createWindow() {
    log.info('Initializing BrowserWindow config:', windowOptions);
  
    // Create the browser window.
@@ -275,6 +283,12 @@ index e8cfc1d..49e1478 100644
 +      });
 +    };
 +    hostedWindow.hookWindowMessage(0x0007, focusHostedContents); // WM_SETFOCUS
++    // Mouse activation can return to the native parent without a new
++    // WM_SETFOCUS on the docked Signal window.
++    hostedWindow.hookWindowMessage(0x0021, focusHostedContents); // WM_MOUSEACTIVATE
++    hostedWindow.on('focus', focusHostedContents);
++    hostedWindow.on('unresponsive', () => log.warn('Hosted Signal renderer unresponsive'));
++    hostedWindow.on('responsive', () => log.info('Hosted Signal renderer responsive'));
 +    const hostWatch = setInterval(() => {
 +      try {
 +        process.kill(workspacePid, 0);
@@ -288,7 +302,7 @@ index e8cfc1d..49e1478 100644
  
    mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
      log.error(Errors.toLogFormat(error));
-@@ -803,10 +866,10 @@ async function createWindow() {
+@@ -803,10 +873,10 @@ async function createWindow() {
      getResolvedMessagesLocale().i18n,
      log
    );
@@ -301,7 +315,7 @@ index e8cfc1d..49e1478 100644
      mainWindow.setFullScreen(true);
    }
    if (systemTrayService) {
-@@ -920,14 +983,14 @@ async function createWindow() {
+@@ -920,14 +990,14 @@ async function createWindow() {
      // which includes shutdown, clicking X on MacOS or closing to tray.
      let shouldClose = true;
      try {
@@ -318,7 +332,7 @@ index e8cfc1d..49e1478 100644
        updater.onRestartCanceled();
        return;
      }
-@@ -938,7 +1001,7 @@ async function createWindow() {
+@@ -938,7 +1008,7 @@ async function createWindow() {
      // On Mac, or on other platforms when the tray icon is in use, the window
      // should be only hidden, not closed, when the user clicks the close button
      const shouldOnlyHide =
@@ -327,7 +341,7 @@ index e8cfc1d..49e1478 100644
  
      // Leaving fullscreen below must not overwrite the saved fullscreen state
      if (!shouldOnlyHide) {
-@@ -2473,7 +2536,7 @@ app.on('ready', async () => {
+@@ -2473,7 +2543,7 @@ app.on('ready', async () => {
          if (!loadingWindow) {
            return;
          }
@@ -336,7 +350,7 @@ index e8cfc1d..49e1478 100644
          // Wait for sql initialization to complete, but ignore errors
          await sqlInitPromise;
          loadingWindow.destroy();
-@@ -2550,13 +2613,15 @@ app.on('ready', async () => {
+@@ -2550,13 +2620,15 @@ app.on('ready', async () => {
  
    setupMenu();
  
@@ -1273,6 +1287,7 @@ index 0000000..e0ddfd0
 +  export function setAttribute(path: string, name: string, value: string): Promise<void>;
 +}
 diff --git a/ts/windows/main/start.preload.ts b/ts/windows/main/start.preload.ts
+index a9638bc..f1c93eb 100644
 --- a/ts/windows/main/start.preload.ts
 +++ b/ts/windows/main/start.preload.ts
 @@ -2,7 +2,7 @@

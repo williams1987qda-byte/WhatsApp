@@ -1,7 +1,7 @@
 name: Test multiple Signal accounts in one native workspace
 on:
   push:
-    branches: [signal-inline-windows]
+    branches: [signal-idle-windows-test]
     paths: [.github/workflows/signal-native-window-smoke.yml]
 permissions:
   contents: read
@@ -17,11 +17,11 @@ jobs:
       - name: Wait for the native client build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run watch 49078449809 --repo ${{ github.repository }} --exit-status --interval 10
+        run: gh run watch 49232105760 --repo ${{ github.repository }} --exit-status --interval 10
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49078449809'
+          run-id: '49232105760'
           name: signal-inline-windows-x64
           path: signal-inline/native-smoke/SignalInline
       - name: Verify hosted-only startup, window resize, visibility and account switch and refresh

@@ -1,7 +1,7 @@
-name: Build Signal inline translation for Windows
+name: Build Signal idle focus candidate (test only)
 on:
   push:
-    branches: [signal-inline-windows]
+    branches: [signal-idle-windows-test]
     paths: [signal-inline/signal-client.patch]
 permissions:
   contents: read

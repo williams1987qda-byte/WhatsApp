@@ -169,7 +169,7 @@ index 0000000..98ad0e7
 +  };
 +}
 diff --git a/app/main.main.ts b/app/main.main.ts
-index e8cfc1d..a78de32 100644
+index e8cfc1d..ad74c81 100644
 --- a/app/main.main.ts
 +++ b/app/main.main.ts
 @@ -1,6 +1,8 @@
@@ -246,7 +246,7 @@ index e8cfc1d..a78de32 100644
        nodeIntegration: false,
        nodeIntegrationInWorker: false,
        sandbox: false,
-@@ -782,7 +804,55 @@ async function createWindow() {
+@@ -782,7 +804,81 @@ async function createWindow() {
    log.info('Initializing BrowserWindow config:', windowOptions);
  
    // Create the browser window.
@@ -269,6 +269,32 @@ index e8cfc1d..a78de32 100644
 +
 +  if (isHosted) {
 +    const hostedWindow = mainWindow;
++    const contents = hostedWindow.webContents;
++    const clipboardShortcuts = new Map<string, () => void>([
++      ['c', () => contents.copy()],
++      ['v', () => contents.paste()],
++      ['x', () => contents.cut()],
++    ]);
++    contents.on('before-input-event', (event, input) => {
++      if (
++        input.type !== 'keyDown' ||
++        !input.control ||
++        input.alt ||
++        input.shift ||
++        input.meta ||
++        input.isComposing
++      ) {
++        return;
++      }
++      const action = clipboardShortcuts.get(input.key.toLowerCase());
++      if (action) {
++        event.preventDefault();
++        if (!input.isAutoRepeat) {
++          action();
++        }
++      }
++    });
++
 +    let focusScheduled = false;
 +    const focusHostedContents = () => {
 +      if (focusScheduled) return;
@@ -302,7 +328,7 @@ index e8cfc1d..a78de32 100644
  
    mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
      log.error(Errors.toLogFormat(error));
-@@ -803,10 +873,10 @@ async function createWindow() {
+@@ -803,10 +899,10 @@ async function createWindow() {
      getResolvedMessagesLocale().i18n,
      log
    );
@@ -315,7 +341,7 @@ index e8cfc1d..a78de32 100644
      mainWindow.setFullScreen(true);
    }
    if (systemTrayService) {
-@@ -920,14 +990,14 @@ async function createWindow() {
+@@ -920,14 +1016,14 @@ async function createWindow() {
      // which includes shutdown, clicking X on MacOS or closing to tray.
      let shouldClose = true;
      try {
@@ -332,7 +358,7 @@ index e8cfc1d..a78de32 100644
        updater.onRestartCanceled();
        return;
      }
-@@ -938,7 +1008,7 @@ async function createWindow() {
+@@ -938,7 +1034,7 @@ async function createWindow() {
      // On Mac, or on other platforms when the tray icon is in use, the window
      // should be only hidden, not closed, when the user clicks the close button
      const shouldOnlyHide =
@@ -341,7 +367,7 @@ index e8cfc1d..a78de32 100644
  
      // Leaving fullscreen below must not overwrite the saved fullscreen state
      if (!shouldOnlyHide) {
-@@ -2473,7 +2543,7 @@ app.on('ready', async () => {
+@@ -2473,7 +2569,7 @@ app.on('ready', async () => {
          if (!loadingWindow) {
            return;
          }
@@ -350,7 +376,7 @@ index e8cfc1d..a78de32 100644
          // Wait for sql initialization to complete, but ignore errors
          await sqlInitPromise;
          loadingWindow.destroy();
-@@ -2550,13 +2620,15 @@ app.on('ready', async () => {
+@@ -2550,13 +2646,15 @@ app.on('ready', async () => {
  
    setupMenu();
  
@@ -588,7 +614,7 @@ index d1eae25..20b18e6 100644
 +  return binding?.dockDesktopWindow(child, parent, parentPid) ?? 120;
 +}
 diff --git a/ts/components/CompositionArea.dom.tsx b/ts/components/CompositionArea.dom.tsx
-index eced054..489809d 100644
+index eced054..b8e76bf 100644
 --- a/ts/components/CompositionArea.dom.tsx
 +++ b/ts/components/CompositionArea.dom.tsx
 @@ -1228,6 +1228,7 @@ export const CompositionArea = memo(function CompositionArea({
@@ -599,8 +625,16 @@ index eced054..489809d 100644
              draftBodyRanges={draftBodyRanges}
              draftText={draftText}
              getPreferredBadge={getPreferredBadge}
+@@ -1390,6 +1391,7 @@ export const CompositionArea = memo(function CompositionArea({
+             inputApi={inputApiRef}
+             isFormattingEnabled={isFormattingEnabled}
+             isActive={isActive}
++            hasReadyAttachments={canSend && draftAttachments.length > 0}
+             draftEditMessage={draftEditMessageForInput}
+             large={largeForInput}
+             linkPreviewLoading={linkPreviewLoadingForInput}
 diff --git a/ts/components/CompositionInput.dom.tsx b/ts/components/CompositionInput.dom.tsx
-index a7a8921..387261f 100644
+index a7a8921..c35bb77 100644
 --- a/ts/components/CompositionInput.dom.tsx
 +++ b/ts/components/CompositionInput.dom.tsx
 @@ -1,6 +1,12 @@
@@ -624,7 +658,15 @@ index a7a8921..387261f 100644
    i18n: LocalizerType;
    disabled?: boolean;
    draftEditMessage: DraftEditMessageType | null;
-@@ -192,10 +199,13 @@ export type Props = Readonly<{
+@@ -152,6 +159,7 @@ export type Props = Readonly<{
+   inputApi: RefObject<InputApi | null> | null;
+   isFormattingEnabled: boolean;
+   isActive: boolean;
++  hasReadyAttachments?: boolean;
+   sendCounter: number;
+   emojiSkinToneDefault: Emoji.SkinTone | null;
+   draftText: string | null;
+@@ -192,10 +200,13 @@ export type Props = Readonly<{
    onToggleViewOnce: () => void;
  }>;
  
@@ -638,7 +680,15 @@ index a7a8921..387261f 100644
      disabled,
      draftBodyRanges,
      draftEditMessage,
-@@ -244,6 +254,10 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -205,6 +216,7 @@ export function CompositionInput(props: Props): ReactElement {
+     inputApi,
+     isFormattingEnabled,
+     isActive,
++    hasReadyAttachments,
+     large,
+     linkPreviewLoading,
+     linkPreviewResult,
+@@ -244,6 +256,10 @@ export function CompositionInput(props: Props): ReactElement {
    const inputContainerRef = useRef<HTMLDivElement>(null);
    const quillRef = useRef<Quill>(undefined);
  
@@ -649,7 +699,7 @@ index a7a8921..387261f 100644
    const propsRef = useRef<Props>(props);
    const canSendRef = useRef<boolean>(false);
    const memberRepositoryRef = useRef<MemberRepository>(new MemberRepository());
-@@ -307,7 +321,7 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -307,7 +323,7 @@ export function CompositionInput(props: Props): ReactElement {
    const focus = useCallback(() => {
      const quill = quillRef.current;
  
@@ -658,7 +708,7 @@ index a7a8921..387261f 100644
        return;
      }
  
-@@ -372,7 +386,11 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -372,7 +388,11 @@ export function CompositionInput(props: Props): ReactElement {
        if (cursorToEnd) {
          // Waiting a tick here helps cursor positioning with custom blots
          // that do not have surrounding guards
@@ -671,7 +721,7 @@ index a7a8921..387261f 100644
        }
      },
      []
-@@ -383,12 +401,12 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -383,12 +403,12 @@ export function CompositionInput(props: Props): ReactElement {
      const quill = quillRef.current;
  
      if (quill === undefined) {
@@ -686,7 +736,7 @@ index a7a8921..387261f 100644
      }
  
      const { text, bodyRanges } = getTextAndRanges();
-@@ -401,8 +419,15 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -401,8 +421,15 @@ export function CompositionInput(props: Props): ReactElement {
  
      if (!didSend) {
        canSendRef.current = true;
@@ -703,7 +753,7 @@ index a7a8921..387261f 100644
  
    const hasFocus = useCallback(() => {
      return quillRef.current?.hasFocus() ?? false;
-@@ -739,7 +764,7 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -739,7 +766,7 @@ export function CompositionInput(props: Props): ReactElement {
      }
  
      quill.enable(!disabled);
@@ -712,7 +762,7 @@ index a7a8921..387261f 100644
    }, [disabled]);
  
    useEffect(() => {
-@@ -948,7 +973,9 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -948,7 +975,9 @@ export function CompositionInput(props: Props): ReactElement {
              // position needs to be pushed to the end of the input manually.
              quill.once(Emitter.events.EDITOR_CHANGE, () => {
                setTimeout(() => {
@@ -723,7 +773,7 @@ index a7a8921..387261f 100644
                  quill.root.classList.add('ql-editor--loaded');
                }, 0);
              });
-@@ -1031,6 +1058,125 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1031,6 +1060,134 @@ export function CompositionInput(props: Props): ReactElement {
      };
    }, [isMouseDown]);
  
@@ -833,23 +883,32 @@ index a7a8921..387261f 100644
 +  const replyReadyToSend = Boolean(preparedReply) &&
 +    getTextAndRanges().text.trim() === preparedReply;
 +  const activateReply = () => {
++    const sendAttachments =
++      translatesReply &&
++      hasReadyAttachments &&
++      !replyInputRef.current?.value.trim();
 +    if (disabled || (!isActive && translatesReply)) {
 +      setTranslationStatus('Signal 正在处理消息，仍可继续输入');
 +      return;
 +    }
-+    if (!replyReadyToSend || !translatesReply) {
++    if (!sendAttachments && (!replyReadyToSend || !translatesReply)) {
 +      void translateReply();
 +      return;
 +    }
 +    keepReplyFocus(() => {
-+      if (!submit()) setTranslationStatus('Signal 暂时无法发送，译文已保留');
-+      else setTranslationStatus('');
++      if (submit()) {
++        setTranslationStatus('');
++      } else {
++        setTranslationStatus(
++          sendAttachments ? 'Signal 暂时无法发送，附件已保留' : 'Signal 暂时无法发送，译文已保留'
++        );
++      }
 +    });
 +  };
    const isInputEnabled = !disabled && !isViewOnceActive;
  
    return (
-@@ -1109,6 +1255,131 @@ export function CompositionInput(props: Props): ReactElement {
+@@ -1109,6 +1266,137 @@ export function CompositionInput(props: Props): ReactElement {
            </>
          )}
        </div>
@@ -971,7 +1030,13 @@ index a7a8921..387261f 100644
 +            disabled={translationStatus === '翻译中…'}
 +            onClick={activateReply}
 +          >
-+            {translatesCaption ? '翻译配文' : replyReadyToSend ? '发送译文' : '翻译'}
++            {translatesCaption
++              ? '翻译配文'
++              : replyReadyToSend
++                ? '发送译文'
++                : hasReadyAttachments
++                  ? '翻译 / 发送附件'
++                  : '翻译'}
 +          </button>
 +          <span role="status">{translationStatus}</span>
 +          </>}

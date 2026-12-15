@@ -22,6 +22,9 @@ namespace ChatTranslator
         [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr child, uint flags);
         [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr child, int index);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam,
+            IntPtr lParam, uint flags, uint timeout, out IntPtr result);
         private static T Read<T>(SignalWorkspace view, string field) =>
             (T)typeof(SignalWorkspace).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view);
 
@@ -52,6 +55,13 @@ namespace ChatTranslator
                 var originalSecondPid = 0;
                 var deadline = DateTime.UtcNow.AddSeconds(58);
                 var active = view;
+                int idleMinutes;
+                if (!int.TryParse(Environment.GetEnvironmentVariable("SIGNAL_IDLE_MINUTES"), out idleMinutes) ||
+                    idleMinutes < 1 || idleMinutes > 15) idleMinutes = 0;
+                IntPtr idleChild = IntPtr.Zero;
+                int idlePid = 0;
+                TimeSpan idleCpu = TimeSpan.Zero;
+                var idleClock = new Stopwatch();
                 form.Controls.Add(view);
                 form.Controls.Add(second);
                 second.Visible = false;
@@ -62,6 +72,41 @@ namespace ChatTranslator
                 };
                 timer.Tick += (_, __) =>
                 {
+                    if (phase == 8 || phase == 9)
+                    {
+                        var currentChild = Read<IntPtr>(second, "child");
+                        var currentProcess = Read<Process>(second, "process");
+                        IntPtr reply;
+                        if (currentChild != idleChild || currentProcess.Id != idlePid || currentProcess.HasExited ||
+                            !IsWindowVisible(currentChild) ||
+                            SendMessageTimeout(currentChild, 0, IntPtr.Zero, IntPtr.Zero, 2, 3000, out reply) == IntPtr.Zero)
+                        {
+                            Console.WriteLine("FAIL: Signal child failed window check after idle or restore");
+                            form.Close();
+                            return;
+                        }
+                        if (phase == 8)
+                        {
+                            Console.WriteLine("PASS: same child responds after idle seconds=" +
+                                idleClock.Elapsed.TotalSeconds.ToString("F0") + ", process CPU seconds=" +
+                                (currentProcess.TotalProcessorTime - idleCpu).TotalSeconds.ToString("F2"));
+                            form.WindowState = FormWindowState.Minimized;
+                            timer.Interval = 1000;
+                            phase = 10;
+                            return;
+                        }
+                        Console.WriteLine("PASS: same child responds after minimize and restore");
+                        result = 0;
+                        form.Close();
+                        return;
+                    }
+                    if (phase == 10)
+                    {
+                        form.WindowState = FormWindowState.Normal;
+                        form.Activate();
+                        phase = 9;
+                        return;
+                    }
                     if (phase == 3)
                     {
                         if (IsWindowVisible(Read<IntPtr>(active, "child"))) { Console.WriteLine("FAIL: Signal remains visible while Translator is hidden"); form.Close(); return; }
@@ -130,8 +175,21 @@ namespace ChatTranslator
                                 else
                                 {
                                     Console.WriteLine("PASS: refreshing Signal replaced the current process and kept the other workspace attached");
-                                    result = 0;
-                                    form.Close();
+                                    if (idleMinutes == 0)
+                                    {
+                                        result = 0;
+                                        form.Close();
+                                        return;
+                                    }
+                                    var refreshed = Read<Process>(second, "process");
+                                    idlePid = refreshed.Id;
+                                    idleCpu = refreshed.TotalProcessorTime;
+                                    idleChild = child;
+                                    phase = 8;
+                                    idleClock.Start();
+                                    timer.Interval = idleMinutes * 60000;
+                                    Console.WriteLine("Starting uninterrupted native idle: " + idleMinutes + " minutes");
+                                    return;
                                 }
                             }
                         }

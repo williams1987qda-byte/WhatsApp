@@ -1,7 +1,7 @@
-name: Test multiple Signal accounts in one native workspace
+name: Signal native Windows idle checks
 on:
   push:
-    branches: [signal-inline-windows]
+    branches: [signal-idle-soak-test]
     paths: [.github/workflows/signal-native-window-smoke.yml]
 permissions:
   contents: read
@@ -9,7 +9,13 @@ permissions:
 jobs:
   native:
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        idle-minutes: [5, 15]
+    env:
+      SIGNAL_IDLE_MINUTES: ${{ matrix.idle-minutes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,11 +23,11 @@ jobs:
       - name: Wait for the native client build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run watch 49078449809 --repo ${{ github.repository }} --exit-status --interval 10
+        run: gh run watch 49232105760 --repo ${{ github.repository }} --exit-status --interval 10
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49078449809'
+          run-id: '49232105760'
           name: signal-inline-windows-x64
           path: signal-inline/native-smoke/SignalInline
       - name: Verify hosted-only startup, window resize, visibility and account switch and refresh
@@ -53,7 +59,7 @@ jobs:
           & $csc /nologo /platform:x64 /target:exe /out:Smoke.exe /win32manifest:smoke.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /codepage:65001 SignalWorkspace.cs Smoke.cs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $test = Start-Process .\Smoke.exe -NoNewWindow -PassThru -RedirectStandardOutput native-probe.log -RedirectStandardError native-probe-errors.log
-          if (!$test.WaitForExit(80000)) { Stop-Process -Id $test.Id -Force; Get-Content native-probe.log,native-probe-errors.log; throw 'Native composer exceeded its test deadline' }
+          if (!$test.WaitForExit(110000 + 60000 * [int]$env:SIGNAL_IDLE_MINUTES)) { Stop-Process -Id $test.Id -Force; Get-Content native-probe.log,native-probe-errors.log; throw 'Native composer exceeded its test deadline' }
           Get-Content native-probe.log,native-probe-errors.log
           $result = $test.ExitCode
           if ($result -ne 0) {
